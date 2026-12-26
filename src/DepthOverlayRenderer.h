@@ -44,6 +44,9 @@ public:
     void SetMode(DepthOverlayMode modeIn) { mode = modeIn; }
     DepthOverlayMode GetMode() const { return mode; }
     DepthOverlayMode CycleMode();
+    void SetPointCloudVisible(bool visible);
+    bool IsPointCloudVisible() const;
+    bool TogglePointCloud();
     static const char* GetModeName(DepthOverlayMode m);
     bool HasValidFrame() const { return hasValidFrame; }
 

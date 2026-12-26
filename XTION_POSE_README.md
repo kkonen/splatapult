@@ -78,6 +78,7 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 | Hotkey | Action |
 |---|---|
 | `o` | Cycle depth overlay mode: `Off` → `3D Point Cloud` → `2D HUD Overlay` → `Both` |
+| `F3` | Directly toggle Xtion 3D depth point cloud visibility on/off (when camera is connected) |
 | `v` | Toggle 3D pose skeleton visibility (`Off` by default on startup) |
 | `z` | Toggle 3D pose skeleton `GL_DEPTH_TEST` (`Occluded` vs. `XRay` always visible) |
 | `F2` | Toggle on-screen Xtion/Pose calibration HUD readout (`Off` by default on startup) |

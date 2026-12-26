@@ -262,6 +262,7 @@ Desktop Controls\n\
 * n - jump to next camera\n\
 * p - jump to previous camera\n\
 * o - cycle Xtion depth overlay (Off / 3D Point Cloud / 2D HUD / Both)\n\
+* F3 - toggle Xtion 3D depth point cloud visibility on/off (when camera connected)\n\
 * v - toggle 3D pose skeleton visibility\n\
 * z - toggle 3D pose skeleton depth test (occluded vs always visible)\n\
 * F2 - toggle Xtion/Pose calibration HUD readout\n\
@@ -792,6 +793,24 @@ bool App::Init()
         if (down)
         {
             opt.drawXtionHud = !opt.drawXtionHud;
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_F3, [this](bool down, uint16_t mod)
+    {
+        if (down && depthOverlayRenderer)
+        {
+            if (!xtionCamera || !xtionCamera->isConnected())
+            {
+                depthOverlayRenderer->SetPointCloudVisible(false);
+                Log::I("Xtion 3D point cloud: no camera connected\n");
+            }
+            else
+            {
+                const bool visible = depthOverlayRenderer->TogglePointCloud();
+                Log::I("Xtion 3D point cloud: %s\n", visible ? "ON" : "OFF");
+            }
             UpdateXtionHudText();
         }
     });

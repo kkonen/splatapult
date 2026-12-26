@@ -144,6 +144,31 @@ DepthOverlayMode DepthOverlayRenderer::CycleMode()
     return mode;
 }
 
+void DepthOverlayRenderer::SetPointCloudVisible(bool visible)
+{
+    const bool hudVisible = (mode == DepthOverlayMode::Hud2D || mode == DepthOverlayMode::Both);
+    if (visible)
+    {
+        mode = hudVisible ? DepthOverlayMode::Both : DepthOverlayMode::PointCloud3D;
+    }
+    else
+    {
+        mode = hudVisible ? DepthOverlayMode::Hud2D : DepthOverlayMode::Off;
+    }
+}
+
+bool DepthOverlayRenderer::IsPointCloudVisible() const
+{
+    return mode == DepthOverlayMode::PointCloud3D || mode == DepthOverlayMode::Both;
+}
+
+bool DepthOverlayRenderer::TogglePointCloud()
+{
+    const bool next = !IsPointCloudVisible();
+    SetPointCloudVisible(next);
+    return next;
+}
+
 const char* DepthOverlayRenderer::GetModeName(DepthOverlayMode m)
 {
     switch (m)

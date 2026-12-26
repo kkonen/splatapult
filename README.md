@@ -191,6 +191,7 @@ If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly i
 | Hotkey | Action |
 |---|---|
 | `o` | Cycle depth overlay: `Off` → `3D Point Cloud` → `2D HUD Overlay` → `Both` |
+| `F3` | Directly toggle Xtion 3D depth point cloud visibility on/off (when camera is connected) |
 | `v` | Toggle 3D pose skeleton visibility (off by default; shows built-in 15-joint test skeleton until live joints are fed) |
 | `z` | Toggle skeleton `GL_DEPTH_TEST` (`Occluded` vs. `XRay` always visible) |
 | `j / l`, `u / m`, `i / k` | Calibrate `T_splat_from_cam` translation `X`, `Y`, `Z` (`±0.05 m`; hold `Shift` for `±0.01 m`) |
