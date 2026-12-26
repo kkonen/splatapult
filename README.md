@@ -1,98 +1,221 @@
+# Splatapult (Audio-Reactive + ASUS Xtion Pro Depth & 3D Pose Fork)
 
-Splatapult
-----------------------------------------------
 ![Splatapult logo](/splatapult.png)
 
-[<img src="https://i.ytimg.com/vi/18DuNJRZbzQ/maxresdefault.jpg" width="50%">](https://www.youtube.com/watch?v=18DuNJRZbzQ "Splatapult Demo")
+A real-time **3D Gaussian Splatting** viewer forked from [hyperlogic/splatapult](https://github.com/hyperlogic/splatapult), extended on **Linux / Windows 11 + WSL2** with:
 
-![Splatapult Build](https://github.com/hyperlogic/splatapult/actions/workflows/build.yaml/badge.svg)
+- **Real-Time Audio-Reactive GPU Modulation** (`AudioAnalyzer` + vertex-shader covariance & 3D micro-displacement modulation — zero `.ply` CPU re-uploads):
+  - **`3-View Beat Blend`** using a rolling **5-second adaptive audio window** that detects fitting transients, estimates tempo (~BPM), blends **Normal + Global Bloom + Per-Gaussian** simultaneously, and escalates intensity across beats while keeping the scene recognizable.
+  - Standalone **`Global Pulse`** (bloomy scene-wide beat swell) and **`Per-Gaussian`** (deterministic per-splat bass/mid/high/transient dancing & breathing) modes.
+  - Native PulseAudio capture supporting microphone input, Linux loopback monitor, and a built-in **`Demo Beat (120 BPM)`** test signal.
+- **ASUS Xtion Pro (OpenNI2) Depth Overlay** (`XtionCamera` + `DepthOverlayRenderer`):
+  - Background-threaded `640×480` 16-bit depth capture (`GL_R16UI` GPU texture).
+  - Switchable **`3D Point Cloud`** (GPU back-projected into splat space), **`2D HUD Overlay`** (corner PiP), or **`Both`**.
+- **3D Pose Skeleton Rendering & Live Calibration** (`PoseRenderer` + `XtionTransformConfig`):
+  - Renders 3D camera-space joints (mm) as shaded spheres and bones as line segments sharing the exact `T_splat_from_cam` transform with the depth point cloud, with toggleable `GL_DEPTH_TEST` (occluded vs. X-ray).
+  - Includes a toggleable 15-joint NiTE2-compatible test skeleton and live translation/rotation/scale calibration hotkeys.
+- **Safe `.ply`-Only Mode:** Launches cleanly with only a `.ply` file when no Xtion camera, pose stream, or audio server is available (all overlays and audio modulation default to **Off** on startup).
 
-A program to display 3d gaussian splats files
+---
 
-splatapult [OPTIONS] ply_filename
+## Windows 11 + WSL2 Setup Guide
 
-Options
--------------
--v, --openxr
-    launch app in vr mode, using openxr runtime
+### 1. Prerequisites on Windows 11
+1. **Install WSL2 with Ubuntu** (in Windows PowerShell as Administrator):
+   ```powershell
+   wsl --install -d Ubuntu
+   ```
+   Restart if prompted, then open Ubuntu and verify WSLg is active:
+   ```bash
+   echo "DISPLAY=$DISPLAY WAYLAND=$WAYLAND_DISPLAY PULSE=$PULSE_SERVER"
+   ```
+2. **Update your Windows GPU driver** (NVIDIA GeForce / AMD Adrenalin / Intel Arc/Iris) so WSL2's `/dev/dxg` Direct3D 12 bridge works for hardware OpenGL 4.6 acceleration.
 
--f, --fullscreen
-    launch window in fullscreen
+---
 
--d, --debug
-    enable debug logging
-
---fp16
-    Use 16-bit half-precision floating frame buffer, to reduce color banding artifacts
-
---fp32
-    Use 32-bit floating point frame buffer, to reduce color banding even more
-
---nosh
-    Don't load/render full sh, this will reduce memory usage and higher performance
-
--h, --help
-    show help
-
-Desktop Controls
---------------------
-* wasd - move
-* q, e - roll
-* t, g - up, down
-* arrow keys - look
-* right mouse button - hold down for mouse look.
-* gamepad - if present, right stick to rotate, left stick to move, bumpers to roll
-* c - toggle between initial SfM point cloud (if present) and gaussian splats.
-* n - jump to next camera
-* p - jump to previous camera
-* y - toggle rendering of camera frustums
-* h - toggle rendering of camera path
-* return - save the current position and orientation of the world into a vr.json file.
-
-VR Controls
----------------
-* left stick - move
-* right stick - snap turn
-* f - show hide floor carpet.
-* single grab - translate the world.
-* double grab - rotate and translate the world.
-* triple grab - (double grab while trigger is depressed) scale, rotate and translate the world.
-* c - toggle between initial SfM point cloud (if present) and gaussian splats.
-* y - toggle rendering of camera frustums
-* h - toggle rendering of camera path
-* return - save the current position and orientation/scale of the world into a vr.json file.
-
-Config Files
-----------------------
-If a "_vr.json" file is found, it will be used to determine the proper starting position, scale and orienation for vr mode.
-You can create your own _vr.json file by manipulating the scene via grab in vr mode, then press return to save.
-
-Splatapult supports the same dir structure that [Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting) code will output.
-Which is as follows:
-
-```
-dir/
-    point_cloud/
-        iteration_30000/
-            point_cloud.ply
-            point_cloud_vr.json
-    input.ply
-    cameras.json
+### 2. Clone the Repository Inside WSL2
+Clone inside the Linux filesystem (e.g., `~/dev/`) for fast compilation (avoid building inside `/mnt/c/...`):
+```bash
+mkdir -p ~/dev && cd ~/dev
+git clone <YOUR_FORK_URL> splatapult
+cd splatapult
 ```
 
-input.ply contains the point cloud and cameras.json will contain the camera orientations from the SfM stage.
+---
 
-If the "cameras.json" file is found in the same dir as the ply_filename or it's parent dirs, it will be loaded.
-The 'n' and 'p' keys can then be used to cycle thru the camera viewpoints.
-
-It will also support files downloaded from lumalabs.ai, but in this case there will be no point clouds or cameras.
-
+### 3. Install Linux Build & Runtime Dependencies (Ubuntu / WSL2)
+```bash
+sudo apt update && sudo apt install -y \
+  build-essential \
+  cmake \
+  pkg-config \
+  libx11-dev \
+  libgl1-mesa-dev \
+  libopenni2-dev \
+  libpulse-dev \
+  libsdl2-dev \
+  libglew-dev \
+  libglm-dev \
+  libpng-dev \
+  libeigen3-dev \
+  libopenxr-dev \
+  nlohmann-json3-dev
 ```
-dir/
-    mycapture.ply
-    mycapture_vr.json
-```
-Build Info
---------------------
-See [BUILD.md](BUILD.md) for information on building Splatapult from source.
 
+---
+
+### 4. Build Splatapult
+```bash
+cd ~/dev/splatapult
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+```
+
+Verify OpenNI2 and PulseAudio linked cleanly:
+```bash
+ldd build/splatapult | grep -iE 'openni|pulse'
+```
+
+---
+
+### 5. Run with Hardware GPU Acceleration on WSL2 / WSLg
+
+> **Important (WSLg GPU Acceleration):** By default Mesa in WSL2 can fall back to CPU software rendering (`llvmpipe`). Prefixing with `GALLIUM_DRIVER=d3d12` routes OpenGL 4.6 directly to your Windows GPU via Direct3D 12.
+
+Run from inside `build/` (non-`SHIPPING` builds resolve `shader/`, `font/`, and `texture/` relative to `../`):
+
+```bash
+cd ~/dev/splatapult/build
+GALLIUM_DRIVER=d3d12 ./splatapult ../data/test.ply
+```
+
+To open a `.ply` stored on your Windows drive (for example, `Downloads`):
+```bash
+cd ~/dev/splatapult/build
+GALLIUM_DRIVER=d3d12 ./splatapult /mnt/c/Users/<YourWindowsUsername>/Downloads/your_scene.ply
+```
+
+Optional: make WSLg GPU acceleration permanent in `~/.bashrc`:
+```bash
+echo 'export GALLIUM_DRIVER=d3d12' >> ~/.bashrc
+source ~/.bashrc
+```
+
+#### Useful CLI Options
+```text
+splatapult [OPTIONS] FILE.ply
+
+  -h, --help        Print usage and controls
+  -d, --debug       Enable verbose debug logging (shows audio/camera init & mode switches)
+  --nosh            Skip full spherical harmonics (higher FPS & lower VRAM on large .ply files / iGPUs)
+  -f, --fullscreen  Launch fullscreen
+  --fp16 / --fp32   16-bit or 32-bit floating-point framebuffer
+  -v, --openxr      Launch in VR mode using OpenXR runtime
+```
+
+---
+
+### 6. Routing Windows 11 Audio into WSL2 (for Audio-Reactive Mode)
+
+WSLg exposes two PulseAudio capture devices (`PULSE_SERVER=unix:/mnt/wslg/PulseServer`) plus a built-in synthetic beat generator:
+
+| Source (cycle with `\`) | What It Captures |
+|---|---|
+| `RDP Source [Mic]` | Bridges your **Windows 11 default Recording device** into WSL2. |
+| `Demo Beat (120 BPM)` | Built-in synthetic kick/snare/hi-hat generator for instant visual testing. |
+| `Monitor of RDP Sink [Loopback]` | Captures audio played by **Linux apps running inside WSL2**. |
+
+**To make Splatapult react to Windows desktop music (Spotify, Chrome, Ableton, etc.):**
+1. Install a virtual audio loopback cable on Windows (e.g., **VB-Cable** or **VoiceMeeter**), or enable Windows **Stereo Mix** (`mmsys.cpl` → *Recording* tab).
+2. Route your desktop playback to the virtual recording device and set it as the **Default Recording Device** in Windows Sound settings.
+3. Launch Splatapult, press **`r`** once for **`3-View Beat Blend`**, and press **`F2`** to confirm live `Tr / L / M / H` levels and detected `~BPM`.
+
+---
+
+### 7. Optional: Connecting an ASUS Xtion Pro to WSL2
+
+To pass a USB ASUS Xtion Pro from Windows 11 into WSL2:
+1. Install [usbipd-win](https://github.com/dorssel/usbipd-win) in Windows PowerShell:
+   ```powershell
+   winget install --interactive --exact dorssel.usbipd-win
+   ```
+2. List and attach the Xtion Pro (PowerShell as Administrator):
+   ```powershell
+   usbipd list
+   usbipd bind --busid <BUSID>
+   usbipd attach --wsl --busid <BUSID>
+   ```
+3. Verify inside WSL2 (`lsusb` should show PrimeSense / ASUS Xtion).
+4. Launch Splatapult and press **`o`** to cycle depth overlays (`Off` → `3D Point Cloud` → `2D HUD Overlay` → `Both`).
+
+If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly in `.ply`-only mode.
+
+---
+
+### 8. Native Linux / Intel NUC Notes
+- On native Linux (including Intel NUCs with Iris Xe / UHD integrated GPUs), **omit** `GALLIUM_DRIVER=d3d12` so Mesa uses the native Intel/AMD/NVIDIA driver directly.
+- Verify hardware OpenGL 4.6 on the NUC with:
+  ```bash
+  lspci | grep -iE 'vga|3d|display'
+  glxinfo -B | grep -iE 'vendor|device|opengl version'
+  ```
+- Use `--nosh` for better frame rates on integrated GPUs.
+- Native Linux connects directly to USB sensors (no `usbipd-win`) and exposes native system audio `.monitor` devices directly via PulseAudio/PipeWire.
+
+---
+
+## Controls & Hotkeys
+
+### Navigation & Scene
+| Hotkey | Action |
+|---|---|
+| `W / A / S / D` | Move forward / left / back / right |
+| `T / G` | Move up / down |
+| `Q / E` | Roll camera |
+| Left or Right Mouse Drag / Arrow Keys | Look around |
+| `c` | Toggle between initial SfM point cloud (if `input.ply` present) and Gaussian splats |
+| `n` / `p` | Jump to next / previous camera (if `cameras.json` present) |
+| `f` / `y` / `h` | Toggle floor carpet / camera frustums / camera path |
+| `F1` | Toggle FPS counter |
+| `F2` | Toggle Xtion / Pose / Audio HUD readout (off by default) |
+| `Esc` | Quit |
+
+### Audio-Reactive Splat Modulation
+| Hotkey | Action |
+|---|---|
+| `r` | Cycle mode: `Off` → **`3-View Beat Blend`** (5s adaptive window) → `Global Pulse` → `Per-Gaussian` |
+| `[` / `]` | Decrease / increase base modulation sensitivity (`±0.20` / `±0.25`; hold `Shift` for `±0.05`) |
+| `\` | Cycle audio input: `RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]` |
+
+### Xtion Pro Depth Overlay, 3D Pose & Live `T_splat_from_cam` Calibration
+| Hotkey | Action |
+|---|---|
+| `o` | Cycle depth overlay: `Off` → `3D Point Cloud` → `2D HUD Overlay` → `Both` |
+| `v` | Toggle 3D pose skeleton visibility (off by default; shows built-in 15-joint test skeleton until live joints are fed) |
+| `z` | Toggle skeleton `GL_DEPTH_TEST` (`Occluded` vs. `XRay` always visible) |
+| `j / l`, `u / m`, `i / k` | Calibrate `T_splat_from_cam` translation `X`, `Y`, `Z` (`±0.05 m`; hold `Shift` for `±0.01 m`) |
+| `1 / 2`, `3 / 4`, `5 / 6` | Calibrate pitch, yaw, roll (`±5°`; hold `Shift` for `±1°`) |
+| `-` / `=` | Scale down / up (`×0.95` / `×1.05`; hold `Shift` for `×0.99` / `×1.01`) |
+| `b` | Align `T_splat_from_cam` to current camera pose |
+| `0` | Reset `T_splat_from_cam` to default (`T=(0,0,0), R=(180,0,0), S=1.0`) |
+| `x` | Print current `XtionTransformConfig` and 4×4 `T_splat_from_cam` matrix to console |
+
+---
+
+## Troubleshooting (Windows 11 / WSL2)
+
+- **`Failed to load vertex shader shader/debugdraw_vert.glsl`:** Run `./splatapult` from inside the `build/` directory (`cd ~/dev/splatapult/build && ./splatapult ...`), or configure with `-DSHIPPING=ON` to copy `shader/`, `font/`, and `texture/` alongside the binary.
+- **Very low FPS on WSL2:** Ensure `GALLIUM_DRIVER=d3d12` is set and add `--nosh` for large `.ply` files.
+- **HUD shows `[Standby (press r)]`:** Audio capture initializes lazily when you first press `r` or `\` so `.ply`-only startup stays fast and lightweight.
+- **`X connection to :0 broken` after sleep/monitor changes:** Wait ~2 seconds for WSLg to recover, or reset WSLg cleanly from Windows PowerShell with `wsl --shutdown`.
+
+---
+
+## Architecture & Extending Live 3D Pose
+
+See [XTION_POSE_README.md](XTION_POSE_README.md) for detailed architecture notes and how to feed live 3D joint arrays from NiTE2 or an external pose detector into `PoseRenderer::SetSkeleton(...)`.
+
+---
+
+## Credits & License
+Based on [Splatapult](https://github.com/hyperlogic/splatapult) by Anthony J. Thibault, licensed under the MIT License (see [LICENSE](LICENSE)).

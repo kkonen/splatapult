@@ -6,6 +6,7 @@
 // 3d gaussian splat renderer
 
 #include <chrono>
+#include <cstdlib>
 #include <GL/glew.h>
 #include <glm/glm.hpp>
 #include <SDL2/SDL.h>
@@ -108,7 +109,7 @@ int main(int argc, char *argv[])
     {
         Log::W("Failed to retrieve SDL window info: %s\n", SDL_GetError());
     }
-    else
+    else if (info.subsystem == SDL_SYSWM_X11)
     {
         mainContext.xdisplay = info.info.x11.display;
         mainContext.glxDrawable = (GLXWindow)info.info.x11.window;
@@ -123,8 +124,11 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    // AJT: TODO REMOVE disable vsync for benchmarks
-    SDL_GL_SetSwapInterval(0);
+    // Enable vsync on desktop (also prevents flooding WSLg/Weston compositor)
+    if (SDL_GL_SetSwapInterval(1) != 0)
+    {
+        SDL_GL_SetSwapInterval(0);
+    }
 
     SDL_AddEventWatch(Watch, NULL);
 
@@ -149,6 +153,12 @@ int main(int argc, char *argv[])
     uint32_t frameCount = 1;
     uint32_t frameTicks = SDL_GetTicks();
     uint32_t lastTicks = SDL_GetTicks();
+#ifdef __linux__
+    const bool isWsl = (std::getenv("WSL_DISTRO_NAME") != nullptr || std::getenv("WSL_INTEROP") != nullptr);
+    const uint32_t targetFrameMs = isWsl ? 16u : 0u; // ~60 FPS cap on WSLg to prevent flooding Weston RDP pipe
+#else
+    const uint32_t targetFrameMs = 0u;
+#endif
     while (!ctx.quitting && !shouldQuit)
     {
         // update dt
@@ -188,6 +198,15 @@ int main(int argc, char *argv[])
         }
 
         SDL_GL_SwapWindow(ctx.window);
+
+        if (targetFrameMs > 0u)
+        {
+            const uint32_t elapsedMs = SDL_GetTicks() - ticks;
+            if (elapsedMs < targetFrameMs)
+            {
+                SDL_Delay(targetFrameMs - elapsedMs);
+            }
+        }
 
         frameCount++;
 

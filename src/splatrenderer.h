@@ -23,8 +23,32 @@ namespace rgc::radix_sort
 class SplatRenderer
 {
 public:
+    enum class AudioModulationMode
+    {
+        Off = 0,
+        TransientMorph = 1,
+        GlobalPulse = 2,
+        PerGaussian = 3
+    };
+
+    struct AudioModulationParams
+    {
+        AudioModulationMode mode = AudioModulationMode::Off;
+        float transient = 0.0f;
+        float low = 0.0f;
+        float mid = 0.0f;
+        float high = 0.0f;
+        float intensity = 1.0f;
+        float globalWeight = 0.0f;
+        float perGaussWeight = 0.0f;
+    };
+
     SplatRenderer();
     ~SplatRenderer();
+
+    void SetAudioModulation(const AudioModulationParams& params) { audioMod = params; }
+    const AudioModulationParams& GetAudioModulation() const { return audioMod; }
+    static const char* GetAudioModeName(AudioModulationMode mode);
 
     bool Init(std::shared_ptr<GaussianCloud> gaussianCloud,
               bool isFramebufferSRGBEnabledIn, bool useRgcSortOverrideIn);
@@ -64,4 +88,5 @@ protected:
     uint32_t sortCount;
     bool isFramebufferSRGBEnabled;
     bool useRgcSortOverride;
+    AudioModulationParams audioMod;
 };

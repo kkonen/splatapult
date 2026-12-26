@@ -102,6 +102,14 @@ void InputBuddy::OnMouseMotion(const MouseMotionCallback& cb)
 
 void InputBuddy::SetRelativeMouseMode(bool val)
 {
+#ifdef __linux__
+    // On WSLg (Weston rdp-backend + XWayland), SDL_SetRelativeMouseMode triggers
+    // pointer confinement / XWarpPointer that can crash Weston with SIGPIPE.
+    if (getenv("WSL_DISTRO_NAME") != nullptr || getenv("WSL_INTEROP") != nullptr)
+    {
+        return;
+    }
+#endif
     SDL_SetRelativeMouseMode(val ? SDL_TRUE : SDL_FALSE);
 }
 

@@ -17,6 +17,16 @@ uniform vec4 projParams;  // x = HEIGHT / tan(FOVY / 2), y = Z_NEAR, z = Z_FAR
 uniform vec4 viewport;  // x, y, WIDTH, HEIGHT
 uniform vec3 eye;
 
+// Real-time audio-reactive modulation uniforms (updated once per frame on CPU)
+uniform float uAudioTransient;
+uniform float uAudioLow;
+uniform float uAudioMid;
+uniform float uAudioHigh;
+uniform float uAudioIntensity;
+uniform float uAudioGlobalWeight;    // 0..1 blend weight for Global Pulse
+uniform float uAudioPerGaussWeight;  // 0..1 blend weight for Per-Gaussian
+uniform int uAudioMode;              // 0 = Off, 1 = Active (weights control blend)
+
 in vec4 position;  // center of the gaussian in object coordinates, (with alpha crammed in to w)
 
 // spherical harmonics coeff for radiance of the splat
@@ -126,6 +136,105 @@ vec3 ComputeRadianceFromSH(const vec3 v)
     return vec3(0.5f, 0.5f, 0.5f) + vec3(re, gr, bl);
 }
 
+uint AudioHashU32(uint x)
+{
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+vec3 AudioHashVec3(uint id)
+{
+    uint h0 = AudioHashU32(id ^ 0x9e3779b9u);
+    uint h1 = AudioHashU32(h0 ^ 0x85ebca6bu);
+    uint h2 = AudioHashU32(h1 ^ 0xc2b2ae35u);
+    return vec3(
+        float(h0 & 0x00ffffffu) / 16777215.0f,
+        float(h1 & 0x00ffffffu) / 16777215.0f,
+        float(h2 & 0x00ffffffu) / 16777215.0f
+    );
+}
+
+void ComputeAudioModulation(vec3 splatPos, out float scaleMul, out vec3 posOffset, out float colorBoost)
+{
+    scaleMul = 1.0f;
+    posOffset = vec3(0.0f);
+    colorBoost = 1.0f;
+
+    float gW = clamp(uAudioGlobalWeight, 0.0f, 1.0f);
+    float pW = clamp(uAudioPerGaussWeight, 0.0f, 1.0f);
+    if (uAudioMode == 0 || (gW + pW) <= 0.0001f)
+    {
+        return;
+    }
+
+    // 1. Global bloom pulse contribution
+    float globalScale = 1.0f;
+    float globalColorBoost = 1.0f;
+    if (gW > 0.0001f)
+    {
+        float energy = 0.65f * uAudioTransient + 0.35f * uAudioLow + 0.20f * uAudioMid + 0.15f * uAudioHigh;
+        globalScale = clamp(1.0f + energy * uAudioIntensity * 1.45f, 0.15f, 3.0f);
+        globalColorBoost = 1.0f + clamp(uAudioTransient * uAudioIntensity * 0.25f, 0.0f, 0.65f);
+    }
+
+    // 2. Per-Gaussian varied contribution
+    float perGaussScale = 1.0f;
+    vec3 perGaussOffset = vec3(0.0f);
+    float perGaussColorBoost = 1.0f;
+    if (pW > 0.0001f)
+    {
+        // Deterministic per-Gaussian hash using gl_VertexID (stable across radix sort order)
+        vec3 rnd = AudioHashVec3(uint(gl_VertexID));
+
+        float bandSignal;
+        if (rnd.x < 0.34f)
+        {
+            bandSignal = uAudioLow * 1.15f + uAudioTransient * 0.80f;
+        }
+        else if (rnd.x < 0.67f)
+        {
+            bandSignal = uAudioMid * 1.15f + uAudioTransient * 0.65f;
+        }
+        else
+        {
+            bandSignal = uAudioHigh * 1.20f + uAudioTransient * 1.10f;
+        }
+
+        // Half of Gaussians bloom strongly while the other half contract/sharpen on hits
+        float polarity = (rnd.y < 0.48f) ? -0.85f : 1.75f;
+        float sensitivity = mix(0.55f, 1.75f, rnd.z);
+        float spatialRipple = 0.70f + 0.30f * sin(dot(splatPos, vec3(2.4f, 3.5f, 1.9f)) + rnd.y * 6.2831853f);
+        perGaussScale = clamp(1.0f + polarity * sensitivity * spatialRipple * bandSignal * uAudioIntensity, 0.15f, 3.0f);
+
+        // Subtle deterministic 3D micro-displacement on transient hits so the cloud breathes in 3D
+        vec3 dir = normalize(rnd * 2.0f - vec3(1.0f) + vec3(0.001f));
+        float jitterAmp = clamp(uAudioTransient * uAudioIntensity * 0.06f * sensitivity, 0.0f, 0.30f);
+        perGaussOffset = dir * jitterAmp;
+
+        // Crisp radiance highlight on beats for expanding Gaussians
+        float hitGlow = (polarity > 0.0f) ? (uAudioTransient * uAudioIntensity * 0.35f * rnd.z) : 0.0f;
+        perGaussColorBoost = 1.0f + clamp(hitGlow, 0.0f, 0.90f);
+    }
+
+    // Smooth simultaneous 3-view blend: Normal (1.0) + Global Bloom + Per-Gaussian Motion.
+    // Normal remains anchored by (1 - blendTotal), while Global and Per-Gaussian layer cleanly.
+    float blendTotal = clamp(gW + pW, 0.0f, 1.0f);
+    float normalW = 1.0f - blendTotal;
+    float effectSum = max(gW + pW, 0.0001f);
+    float gNorm = gW / effectSum;
+    float pNorm = pW / effectSum;
+
+    // Layer Global bloom and Per-Gaussian motion together so both shine simultaneously
+    float combinedEffectScale = mix(globalScale, perGaussScale, pNorm) * mix(1.0f, globalScale, gNorm * 0.35f);
+    scaleMul = clamp(normalW * 1.0f + blendTotal * combinedEffectScale, 0.15f, 3.0f);
+    posOffset = pW * perGaussOffset;
+    colorBoost = normalW * 1.0f + gW * globalColorBoost + pW * perGaussColorBoost;
+}
+
 #ifdef FRAMEBUFFER_SRGB
 float SRGBToLinearF(float srgb)
 {
@@ -154,7 +263,12 @@ void main(void)
 {
     // t is in view coordinates
     float alpha = position.w;
-    vec4 t = viewMat * vec4(position.xyz, 1.0f);
+    float audioScale;
+    vec3 audioPosOffset;
+    float audioColorBoost;
+    ComputeAudioModulation(position.xyz, audioScale, audioPosOffset, audioColorBoost);
+    vec3 modulatedPos = position.xyz + audioPosOffset;
+    vec4 t = viewMat * vec4(modulatedPos, 1.0f);
 
     //float X0 = viewport.x;
     float X0 = viewport.x * (0.00001f * projParams.y);  // one weird hack to prevent projParams from being compiled away
@@ -188,7 +302,7 @@ void main(void)
     mat3 V_prime = JW * V * transpose(JW);
 
     // now we can 'project' the 3D covariance matrix onto the xy plane by just dropping the last column and row.
-    mat2 cov2D = mat2(V_prime);
+    mat2 cov2D = mat2(V_prime) * (audioScale * audioScale);
 
     // use the fact that the convolution of a gaussian with another gaussian is the sum
     // of their covariance matrices to apply a low-pass filter to anti-alias the splats
@@ -203,8 +317,8 @@ void main(void)
     geom_p.y = 0.5f * (HEIGHT + (geom_p.y * HEIGHT) + (2.0f * Y0));
 
     // compute radiance from sh
-    vec3 v = normalize(position.xyz - eye);
-    geom_color = vec4(ComputeRadianceFromSH(v), alpha);
+    vec3 v = normalize(modulatedPos - eye);
+    geom_color = vec4(ComputeRadianceFromSH(v) * audioColorBoost, alpha);
 
 #ifdef FRAMEBUFFER_SRGB
     // The SIBR reference renderer uses sRGB throughout,

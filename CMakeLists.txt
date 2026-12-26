@@ -15,6 +15,42 @@ if(UNIX)
     find_package(X11 REQUIRED)
 endif()
 
+if(UNIX AND NOT APPLE)
+    find_package(Threads REQUIRED)
+    find_path(OPENNI2_INCLUDE_DIR OpenNI.h
+        HINTS
+            $ENV{OPENNI2_INCLUDE}
+            /usr/include/openni2
+            /usr/local/include/openni2
+        PATH_SUFFIXES openni2
+    )
+    find_library(OPENNI2_LIBRARY
+        NAMES OpenNI2
+        HINTS
+            $ENV{OPENNI2_REDIST}
+            /usr/lib/x86_64-linux-gnu
+            /usr/lib
+            /usr/local/lib
+    )
+    if(NOT OPENNI2_INCLUDE_DIR OR NOT OPENNI2_LIBRARY)
+        message(FATAL_ERROR "OpenNI2 not found. Install libopenni2-dev (sudo apt install libopenni2-dev) or set OPENNI2_INCLUDE_DIR and OPENNI2_LIBRARY.")
+    endif()
+    message(STATUS "Found OpenNI2: include=${OPENNI2_INCLUDE_DIR}, lib=${OPENNI2_LIBRARY}")
+
+    find_path(PULSEAUDIO_INCLUDE_DIR pulse/pulseaudio.h
+        HINTS /usr/include /usr/local/include
+    )
+    find_library(PULSEAUDIO_LIBRARY
+        NAMES pulse
+        HINTS /usr/lib/x86_64-linux-gnu /usr/lib /usr/local/lib
+    )
+    if(PULSEAUDIO_INCLUDE_DIR AND PULSEAUDIO_LIBRARY)
+        message(STATUS "Found PulseAudio: include=${PULSEAUDIO_INCLUDE_DIR}, lib=${PULSEAUDIO_LIBRARY}")
+    else()
+        message(STATUS "PulseAudio not found; building AudioAnalyzer in stub mode.")
+    endif()
+endif()
+
 if(WIN32)
     # kind of a hack, I want to be able to include glm/glm.hpp on windows and linux
     include_directories(${VCPKG_INSTALLED_DIR}/x64-windows/include)
@@ -84,6 +120,10 @@ add_executable(${PROJECT_NAME}
     src/sdl_main.cpp
     src/splatrenderer.cpp
     src/vrconfig.cpp
+    src/XtionCamera.cpp
+    src/DepthOverlayRenderer.cpp
+    src/PoseRenderer.cpp
+    src/AudioAnalyzer.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_17)
@@ -123,6 +163,14 @@ if(WIN32)
         )
     endif()
 else()
+    if(UNIX AND NOT APPLE)
+        target_include_directories(${PROJECT_NAME} PRIVATE ${OPENNI2_INCLUDE_DIR})
+        target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_OPENNI2)
+        if(PULSEAUDIO_INCLUDE_DIR AND PULSEAUDIO_LIBRARY)
+            target_include_directories(${PROJECT_NAME} PRIVATE ${PULSEAUDIO_INCLUDE_DIR})
+            target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_PULSEAUDIO)
+        endif()
+    endif()
     target_link_libraries(${PROJECT_NAME} PRIVATE
         ${OPENGL_LIBRARIES}
         $<TARGET_NAME_IF_EXISTS:SDL2::SDL2main>
@@ -135,6 +183,9 @@ else()
         OpenXR::headers
         OpenXR::openxr_loader
         ${X11_LIBRARIES}
+        $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:${OPENNI2_LIBRARY}>
+        $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>>:Threads::Threads>
+        $<$<AND:$<BOOL:${UNIX}>,$<NOT:$<BOOL:${APPLE}>>,$<BOOL:${PULSEAUDIO_LIBRARY}>>:${PULSEAUDIO_LIBRARY}>
     )
 endif()
 

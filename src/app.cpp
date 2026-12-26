@@ -14,6 +14,7 @@
 #include <SDL2/SDL.h>
 #endif
 
+#include <cstdio>
 #include <filesystem>
 #include <thread>
 
@@ -43,6 +44,10 @@
 #include "pointrenderer.h"
 #include "splatrenderer.h"
 #include "vrconfig.h"
+#include "XtionCamera.h"
+#include "DepthOverlayRenderer.h"
+#include "PoseRenderer.h"
+#include "AudioAnalyzer.h"
 
 enum optionIndex
 {
@@ -256,6 +261,19 @@ Desktop Controls\n\
 * c - toggle between initial SfM point cloud (if present) and gaussian splats.\n\
 * n - jump to next camera\n\
 * p - jump to previous camera\n\
+* o - cycle Xtion depth overlay (Off / 3D Point Cloud / 2D HUD / Both)\n\
+* v - toggle 3D pose skeleton visibility\n\
+* z - toggle 3D pose skeleton depth test (occluded vs always visible)\n\
+* F2 - toggle Xtion/Pose calibration HUD readout\n\
+* j/l, u/m, i/k - calibrate Xtion translation X, Y, Z (hold Shift for fine step)\n\
+* 1/2, 3/4, 5/6 - calibrate Xtion pitch, yaw, roll (hold Shift for fine step)\n\
+* - / = - calibrate Xtion scale down / up (hold Shift for fine step)\n\
+* b - align Xtion transform to current camera pose\n\
+* 0 - reset Xtion transform to default\n\
+* x - print current Xtion modelTransform to console\n\
+* r - cycle audio-reactive splat mode (Off / 3-View Beat Blend / Global Pulse / Per-Gaussian)\n\
+* [ / ] - decrease / increase audio reactivity sensitivity (hold Shift for fine step)\n\
+* \\ - cycle audio capture device (mic vs. desktop loopback/monitor)\n\
 \n\
 VR Controls\n\
 ---------------\n\
@@ -558,6 +576,33 @@ bool App::Init()
         return false;
     }
 
+    xtionCamera = std::make_shared<XtionCamera>();
+    xtionCamera->Init();
+
+    depthOverlayRenderer = std::make_shared<DepthOverlayRenderer>();
+    if (!depthOverlayRenderer->Init())
+    {
+        Log::E("Error initializing DepthOverlayRenderer!\n");
+        return false;
+    }
+
+    poseRenderer = std::make_shared<PoseRenderer>();
+    if (!poseRenderer->Init())
+    {
+        Log::E("Error initializing PoseRenderer!\n");
+        return false;
+    }
+
+    // Align default Xtion calibration to initial FlyCam pose so the test skeleton
+    // and depth cloud appear right in front of the starting view; still freely editable.
+    xtionTransformConfig.AlignToCamera(flyCam->GetCameraMat());
+    SyncXtionTransform();
+
+    audioAnalyzer = std::make_shared<AudioAnalyzer>();
+    // Audio capture is initialized lazily when the user enables audio reactivity ('r' or '\'),
+    // keeping .ply-only startup completely clean with zero PulseAudio overhead.
+    UpdateAudioModulation();
+
     if (opt.vrMode)
     {
         desktopProgram = std::make_shared<Program>();
@@ -602,9 +647,24 @@ bool App::Init()
             {
                 if (viewNum == 0)
                 {
+                    UpdateAudioModulation(0.016f);
                     splatRenderer->Sort(fullEyeMat, projMat, viewport, nearFar);
                 }
                 splatRenderer->Render(fullEyeMat, projMat, viewport, nearFar);
+            }
+
+            if (depthOverlayRenderer)
+            {
+                if (viewNum == 0 && xtionCamera)
+                {
+                    depthOverlayRenderer->UpdateFromCamera(*xtionCamera);
+                }
+                depthOverlayRenderer->Render(fullEyeMat, projMat, viewport, false);
+            }
+
+            if (poseRenderer)
+            {
+                poseRenderer->Render(fullEyeMat, projMat);
             }
         });
     }
@@ -697,6 +757,196 @@ bool App::Init()
         }
     });
 
+    inputBuddy->OnKey(SDLK_o, [this](bool down, uint16_t mod)
+    {
+        if (down && depthOverlayRenderer)
+        {
+            DepthOverlayMode nextMode = depthOverlayRenderer->CycleMode();
+            Log::I("Depth overlay mode: %s\n", DepthOverlayRenderer::GetModeName(nextMode));
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_v, [this](bool down, uint16_t mod)
+    {
+        if (down && poseRenderer)
+        {
+            bool vis = poseRenderer->ToggleEnabled();
+            Log::I("Pose skeleton: %s\n", vis ? "ON" : "OFF");
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_z, [this](bool down, uint16_t mod)
+    {
+        if (down && poseRenderer)
+        {
+            bool dt = poseRenderer->ToggleDepthTest();
+            Log::I("Pose skeleton depth test: %s\n", dt ? "ON (occluded)" : "OFF (always visible)");
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_F2, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            opt.drawXtionHud = !opt.drawXtionHud;
+            UpdateXtionHudText();
+        }
+    });
+
+    // Live Xtion modelTransform (T_splat_from_cam) calibration hotkeys
+    auto adjustTranslation = [this](const glm::vec3& axis, uint16_t mod)
+    {
+        const float step = (mod & KMOD_SHIFT) ? 0.01f : 0.05f;
+        xtionTransformConfig.translation += axis * step;
+        SyncXtionTransform();
+    };
+    auto adjustRotation = [this](const glm::vec3& axisDeg, uint16_t mod)
+    {
+        const float step = (mod & KMOD_SHIFT) ? 1.0f : 5.0f;
+        xtionTransformConfig.rotationDeg += axisDeg * step;
+        SyncXtionTransform();
+    };
+
+    inputBuddy->OnKey(SDLK_j, [adjustTranslation](bool down, uint16_t mod) { if (down) adjustTranslation(glm::vec3(-1.0f, 0.0f, 0.0f), mod); });
+    inputBuddy->OnKey(SDLK_l, [adjustTranslation](bool down, uint16_t mod) { if (down) adjustTranslation(glm::vec3( 1.0f, 0.0f, 0.0f), mod); });
+    inputBuddy->OnKey(SDLK_u, [adjustTranslation](bool down, uint16_t mod) { if (down) adjustTranslation(glm::vec3( 0.0f, 1.0f, 0.0f), mod); });
+    inputBuddy->OnKey(SDLK_m, [adjustTranslation](bool down, uint16_t mod) { if (down) adjustTranslation(glm::vec3( 0.0f,-1.0f, 0.0f), mod); });
+    inputBuddy->OnKey(SDLK_i, [adjustTranslation](bool down, uint16_t mod) { if (down) adjustTranslation(glm::vec3( 0.0f, 0.0f,-1.0f), mod); });
+    inputBuddy->OnKey(SDLK_k, [adjustTranslation](bool down, uint16_t mod) { if (down) adjustTranslation(glm::vec3( 0.0f, 0.0f, 1.0f), mod); });
+
+    inputBuddy->OnKey(SDLK_1, [adjustRotation](bool down, uint16_t mod) { if (down) adjustRotation(glm::vec3(-1.0f, 0.0f, 0.0f), mod); });
+    inputBuddy->OnKey(SDLK_2, [adjustRotation](bool down, uint16_t mod) { if (down) adjustRotation(glm::vec3( 1.0f, 0.0f, 0.0f), mod); });
+    inputBuddy->OnKey(SDLK_3, [adjustRotation](bool down, uint16_t mod) { if (down) adjustRotation(glm::vec3( 0.0f,-1.0f, 0.0f), mod); });
+    inputBuddy->OnKey(SDLK_4, [adjustRotation](bool down, uint16_t mod) { if (down) adjustRotation(glm::vec3( 0.0f, 1.0f, 0.0f), mod); });
+    inputBuddy->OnKey(SDLK_5, [adjustRotation](bool down, uint16_t mod) { if (down) adjustRotation(glm::vec3( 0.0f, 0.0f,-1.0f), mod); });
+    inputBuddy->OnKey(SDLK_6, [adjustRotation](bool down, uint16_t mod) { if (down) adjustRotation(glm::vec3( 0.0f, 0.0f, 1.0f), mod); });
+
+    inputBuddy->OnKey(SDLK_MINUS, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            const float factor = (mod & KMOD_SHIFT) ? 0.99f : 0.95f;
+            xtionTransformConfig.scale = std::max(0.05f, xtionTransformConfig.scale * factor);
+            SyncXtionTransform();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_EQUALS, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            const float factor = (mod & KMOD_SHIFT) ? 1.01f : 1.05f;
+            xtionTransformConfig.scale = std::min(20.0f, xtionTransformConfig.scale * factor);
+            SyncXtionTransform();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_0, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            xtionTransformConfig.Reset();
+            SyncXtionTransform();
+            Log::I("Xtion modelTransform reset to default\n");
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_b, [this](bool down, uint16_t mod)
+    {
+        if (down && flyCam)
+        {
+            xtionTransformConfig.AlignToCamera(flyCam->GetCameraMat());
+            SyncXtionTransform();
+            Log::I("Xtion modelTransform aligned to current camera\n");
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_x, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            const auto& t = xtionTransformConfig.translation;
+            const auto& r = xtionTransformConfig.rotationDeg;
+            fprintf(stdout, "XtionTransformConfig: T=(%.3f, %.3f, %.3f) R_pyr=(%.1f, %.1f, %.1f) S=%.3f\n",
+                    t.x, t.y, t.z, r.x, r.y, r.z, xtionTransformConfig.scale);
+            PrintMat(xtionTransformConfig.ToMatrix(), "T_splat_from_cam");
+        }
+    });
+
+    // Audio-reactive splat modulation hotkeys
+    inputBuddy->OnKey(SDLK_r, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            audioModMode = (audioModMode + 1) % 4;
+            if (audioModMode != 0)
+            {
+                EnsureAudioInitialized();
+            }
+            if (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph))
+            {
+                audioWindow5s.clear();
+                recentHitTimes5s.clear();
+                audioClockSec = 0.0f;
+                lastHitTimeSec = -10.0f;
+                phraseHitCount = 0;
+                phraseIntensityLevel = 0.0f;
+                beatGlobalEnv = 0.0f;
+                beatPerGaussEnv = 0.0f;
+                beatIntensityBoost = 0.0f;
+                morphGlobalWeight = 0.0f;
+                morphPerGaussWeight = 0.0f;
+            }
+            auto modeEnum = static_cast<SplatRenderer::AudioModulationMode>(audioModMode);
+            Log::I("Audio reactivity mode: %s (intensity=%.2f, capturing=%s)\n",
+                   SplatRenderer::GetAudioModeName(modeEnum),
+                   audioIntensity,
+                   (audioAnalyzer && audioAnalyzer->IsCapturing()) ? "yes" : "no");
+            UpdateAudioModulation(0.0f);
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_LEFTBRACKET, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            const float step = (mod & KMOD_SHIFT) ? 0.05f : 0.20f;
+            audioIntensity = std::max(0.10f, audioIntensity - step);
+            Log::I("Audio intensity: %.2f\n", audioIntensity);
+            UpdateAudioModulation();
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_RIGHTBRACKET, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            const float step = (mod & KMOD_SHIFT) ? 0.05f : 0.25f;
+            audioIntensity = std::min(8.00f, audioIntensity + step);
+            Log::I("Audio intensity: %.2f\n", audioIntensity);
+            UpdateAudioModulation();
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_BACKSLASH, [this](bool down, uint16_t mod)
+    {
+        if (down && audioAnalyzer)
+        {
+            EnsureAudioInitialized();
+            if (!audioAnalyzer->CycleDevice())
+            {
+                Log::W("AudioAnalyzer: no audio devices available to cycle.\n");
+            }
+            UpdateXtionHudText();
+        }
+    });
+
     inputBuddy->OnKey(SDLK_RETURN, [this, vrConfigFilename](bool down, uint16_t mod)
     {
         if (down)
@@ -736,6 +986,15 @@ bool App::Init()
         if (down)
         {
             opt.drawFps = !opt.drawFps;
+            if (!opt.drawFps && fpsText != 0)
+            {
+                textRenderer->RemoveText(fpsText);
+                fpsText = 0;
+            }
+            else if (opt.drawFps && fpsText == 0)
+            {
+                fpsText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 0), (int)TEXT_NUM_ROWS, WHITE, BLACK, "fps:");
+            }
         }
     });
 
@@ -801,11 +1060,12 @@ bool App::Init()
 
     inputBuddy->OnMouseButton([this](uint8_t button, bool down, glm::ivec2 pos)
     {
-        if (button == 3) // right button
+        if (button == 1 || button == 3) // left or right button drag for look
         {
             if (mouseLook != down)
             {
                 inputBuddy->SetRelativeMouseMode(down);
+                lastMousePos = pos;
             }
             mouseLook = down;
         }
@@ -815,16 +1075,331 @@ bool App::Init()
     {
         if (mouseLook)
         {
-            const float MOUSE_SENSITIVITY = 0.001f;
-            mouseLookStick.x += rel.x * MOUSE_SENSITIVITY;
-            mouseLookStick.y -= rel.y * MOUSE_SENSITIVITY;
+            const float MOUSE_SENSITIVITY = 0.0025f;
+#ifdef __linux__
+            // On WSLg relative mouse mode is bypassed to avoid Weston pointer-lock crashes,
+            // so compute smooth drag delta from absolute window coordinates.
+            glm::ivec2 delta = (getenv("WSL_DISTRO_NAME") != nullptr || getenv("WSL_INTEROP") != nullptr)
+                                   ? (pos - lastMousePos)
+                                   : rel;
+            lastMousePos = pos;
+#else
+            glm::ivec2 delta = rel;
+            (void)pos;
+#endif
+            mouseLookStick.x += delta.x * MOUSE_SENSITIVITY;
+            mouseLookStick.y -= delta.y * MOUSE_SENSITIVITY;
         }
     });
 #endif // USE_SDL
 
     fpsText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 0), (int)TEXT_NUM_ROWS, WHITE, BLACK, "fps:");
+    UpdateXtionHudText();
 
     return true;
+}
+
+void App::SyncXtionTransform()
+{
+    const glm::mat4 m = xtionTransformConfig.ToMatrix();
+    if (depthOverlayRenderer)
+    {
+        depthOverlayRenderer->SetModelTransform(m);
+    }
+    if (poseRenderer)
+    {
+        poseRenderer->SetModelTransform(m);
+    }
+    UpdateXtionHudText();
+}
+
+void App::UpdateXtionHudText()
+{
+    if (!textRenderer)
+    {
+        return;
+    }
+    if (xtionHudText != 0)
+    {
+        textRenderer->RemoveText(xtionHudText);
+        xtionHudText = 0;
+    }
+    if (!opt.drawXtionHud)
+    {
+        return;
+    }
+
+    const char* depthModeStr = depthOverlayRenderer
+                                   ? DepthOverlayRenderer::GetModeName(depthOverlayRenderer->GetMode())
+                                   : "N/A";
+    const char* camStr = (xtionCamera && xtionCamera->IsConnected()) ? "Live" : "NoCam";
+    const char* poseStr = (poseRenderer && poseRenderer->IsEnabled())
+                              ? (poseRenderer->IsUsingTestSkeleton() ? "Test" : "Live")
+                              : "Off";
+    const char* poseDepthStr = (poseRenderer && poseRenderer->IsDepthTestEnabled()) ? "Occluded" : "XRay";
+
+    const char* audioModeStr = SplatRenderer::GetAudioModeName(
+        static_cast<SplatRenderer::AudioModulationMode>(audioModMode));
+    std::string audioDevStr = audioInitAttempted ? "NoAudio" : "Standby (press r)";
+    AudioMetrics am{};
+    if (audioAnalyzer && audioAnalyzer->IsCapturing())
+    {
+        audioDevStr = audioAnalyzer->GetActiveDeviceName();
+        am = audioAnalyzer->GetMetrics();
+    }
+
+    char buf[512];
+    if (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph))
+    {
+        const float normalW = std::max(0.0f, 1.0f - std::clamp(morphGlobalWeight + morphPerGaussWeight, 0.0f, 1.0f));
+        const float estBpm = (estimatedBeatPeriodSec > 0.1f) ? (60.0f / estimatedBeatPeriodSec) : 0.0f;
+        std::snprintf(buf, sizeof(buf),
+                      "Xtion[%s]: %s | Pose: %s(%s)\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | Tr=%.2f L=%.2f M=%.2f H=%.2f",
+                      camStr, depthModeStr, poseStr, poseDepthStr,
+                      xtionTransformConfig.translation.x,
+                      xtionTransformConfig.translation.y,
+                      xtionTransformConfig.translation.z,
+                      xtionTransformConfig.rotationDeg.x,
+                      xtionTransformConfig.rotationDeg.y,
+                      xtionTransformConfig.rotationDeg.z,
+                      xtionTransformConfig.scale,
+                      audioModeStr, normalW, morphGlobalWeight, morphPerGaussWeight,
+                      effectiveAudioIntensity, audioDevStr.c_str(),
+                      recentHitTimes5s.size(), estBpm,
+                      am.transient, am.low, am.mid, am.high);
+    }
+    else
+    {
+        std::snprintf(buf, sizeof(buf),
+                      "Xtion[%s]: %s | Pose: %s(%s)\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nAudioLvl: Tr=%.2f L=%.2f M=%.2f H=%.2f",
+                      camStr, depthModeStr, poseStr, poseDepthStr,
+                      xtionTransformConfig.translation.x,
+                      xtionTransformConfig.translation.y,
+                      xtionTransformConfig.translation.z,
+                      xtionTransformConfig.rotationDeg.x,
+                      xtionTransformConfig.rotationDeg.y,
+                      xtionTransformConfig.rotationDeg.z,
+                      xtionTransformConfig.scale,
+                      audioModeStr, audioIntensity, audioDevStr.c_str(),
+                      am.transient, am.low, am.mid, am.high);
+    }
+
+    xtionHudText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 2), 36, WHITE, BLACK, buf);
+}
+
+void App::EnsureAudioInitialized()
+{
+    if (audioAnalyzer && !audioAnalyzer->IsCapturing())
+    {
+        audioInitAttempted = true;
+        audioAnalyzer->Init();
+    }
+}
+
+void App::UpdateAudioModulation(float dt)
+{
+    if (!splatRenderer)
+    {
+        return;
+    }
+
+    SplatRenderer::AudioModulationParams params;
+    params.intensity = audioIntensity;
+
+    const auto modeEnum = static_cast<SplatRenderer::AudioModulationMode>(audioModMode);
+    if (modeEnum != SplatRenderer::AudioModulationMode::Off && audioAnalyzer)
+    {
+        const AudioMetrics m = audioAnalyzer->GetMetrics();
+        if (m.isCapturing)
+        {
+            params.mode = modeEnum;
+            params.transient = m.transient;
+            params.low = m.low;
+            params.mid = m.mid;
+            params.high = m.high;
+
+            if (modeEnum == SplatRenderer::AudioModulationMode::GlobalPulse)
+            {
+                params.globalWeight = 1.0f;
+                params.perGaussWeight = 0.0f;
+            }
+            else if (modeEnum == SplatRenderer::AudioModulationMode::PerGaussian)
+            {
+                params.globalWeight = 0.0f;
+                params.perGaussWeight = 1.0f;
+            }
+            else if (modeEnum == SplatRenderer::AudioModulationMode::TransientMorph)
+            {
+                const float safeDt = std::clamp(dt, 0.0f, 0.1f);
+                audioClockSec += safeDt;
+
+                // 1. Record into rolling 5-second audio window
+                constexpr float WINDOW_SEC = 5.0f;
+                audioWindow5s.push_back({audioClockSec, m.transient, m.low, m.mid, m.high});
+                while (!audioWindow5s.empty() && (audioClockSec - audioWindow5s.front().timeSec) > WINDOW_SEC)
+                {
+                    audioWindow5s.pop_front();
+                }
+                while (!recentHitTimes5s.empty() && (audioClockSec - recentHitTimes5s.front()) > WINDOW_SEC)
+                {
+                    recentHitTimes5s.pop_front();
+                }
+
+                // 2. Compute 5-second adaptive transient statistics (mean, std, p75, p90, max)
+                float winMean = 0.0f;
+                float winStd = 0.0f;
+                float winP75 = 0.25f;
+                float winP90 = 0.45f;
+                float winMax = 0.50f;
+                if (!audioWindow5s.empty())
+                {
+                    std::vector<float> trVals;
+                    trVals.reserve(audioWindow5s.size());
+                    double sum = 0.0;
+                    for (const auto& s : audioWindow5s)
+                    {
+                        trVals.push_back(s.transient);
+                        sum += s.transient;
+                    }
+                    winMean = static_cast<float>(sum / static_cast<double>(trVals.size()));
+                    double varSum = 0.0;
+                    for (float v : trVals)
+                    {
+                        const double d = static_cast<double>(v - winMean);
+                        varSum += d * d;
+                    }
+                    winStd = static_cast<float>(std::sqrt(varSum / static_cast<double>(trVals.size())));
+
+                    std::sort(trVals.begin(), trVals.end());
+                    const size_t n = trVals.size();
+                    winP75 = trVals[(n - 1) * 75 / 100];
+                    winP90 = trVals[(n - 1) * 90 / 100];
+                    winMax = trVals.back();
+                }
+
+                // 3. Detect fitting transients relative to the 5-second rolling window
+                const float adaptiveThresh = std::max(0.16f, std::max(winMean + 0.85f * winStd, winP75));
+                const float onsetSlope = m.transient - prevAudioTransient;
+                const float sinceLastHit = audioClockSec - lastHitTimeSec;
+                const float minRefractory = std::clamp(estimatedBeatPeriodSec * 0.45f, 0.16f, 0.35f);
+                const bool isFittingTransient = (sinceLastHit >= minRefractory) &&
+                                                (onsetSlope > 0.035f) &&
+                                                (m.transient >= adaptiveThresh);
+
+                if (isFittingTransient)
+                {
+                    lastHitTimeSec = audioClockSec;
+                    recentHitTimes5s.push_back(audioClockSec);
+
+                    // Estimate tempo / beat spacing from median inter-onset interval in the 5s window
+                    if (recentHitTimes5s.size() >= 3)
+                    {
+                        std::vector<float> iois;
+                        iois.reserve(recentHitTimes5s.size() - 1);
+                        for (size_t i = 1; i < recentHitTimes5s.size(); ++i)
+                        {
+                            float dtHit = recentHitTimes5s[i] - recentHitTimes5s[i - 1];
+                            if (dtHit >= 0.20f && dtHit <= 1.50f)
+                            {
+                                iois.push_back(dtHit);
+                            }
+                        }
+                        if (!iois.empty())
+                        {
+                            std::sort(iois.begin(), iois.end());
+                            float medianIoi = iois[iois.size() / 2];
+                            estimatedBeatPeriodSec += (medianIoi - estimatedBeatPeriodSec) * 0.25f;
+                        }
+                    }
+
+                    // Normalize hit strength [0..1] against the 5-second window range
+                    const float denom = std::max(0.15f, winMax - winMean);
+                    const float hitStrength = std::clamp((m.transient - winMean) / denom, 0.25f, 1.0f);
+                    const bool isStrongHit = (m.transient >= winP90);
+
+                    // Escalate intensity across successive transients in a phrase, then release cleanly
+                    // back toward Normal after peaking so the scene stays recognizable and musical.
+                    phraseHitCount++;
+                    if (phraseHitCount > 6)
+                    {
+                        phraseHitCount = 1;
+                        phraseIntensityLevel = 0.20f;
+                    }
+                    else
+                    {
+                        phraseIntensityLevel = std::min(1.0f, phraseIntensityLevel + (0.18f + 0.16f * hitStrength));
+                    }
+
+                    // Snap both Global Bloom and Per-Gaussian envelopes right on the beat!
+                    // Bass-heavy hits favor Global Bloom; sharp/high hits push Per-Gaussian higher.
+                    const float bassBias = std::clamp(m.low / std::max(0.05f, m.low + m.high), 0.25f, 0.75f);
+                    const float gImpulse = std::clamp((0.28f + 0.42f * hitStrength * bassBias) * (0.70f + 0.50f * phraseIntensityLevel), 0.15f, 0.72f);
+                    const float pImpulse = std::clamp((0.22f + 0.50f * hitStrength * (1.0f - bassBias * 0.5f)) * (0.60f + 0.65f * phraseIntensityLevel), 0.12f, 0.75f);
+
+                    beatGlobalEnv = std::max(beatGlobalEnv, gImpulse);
+                    beatPerGaussEnv = std::max(beatPerGaussEnv, pImpulse);
+                    beatIntensityBoost = std::max(beatIntensityBoost, (isStrongHit ? 0.85f : 0.45f) * hitStrength);
+                }
+
+                // 4. Tempo-locked decay back toward crisp Normal between beats (snappy & musical)
+                const float decayTauG = std::clamp(estimatedBeatPeriodSec * 0.55f, 0.14f, 0.45f);
+                const float decayTauP = std::clamp(estimatedBeatPeriodSec * 0.38f, 0.10f, 0.32f);
+                const float decayTauBoost = std::clamp(estimatedBeatPeriodSec * 0.35f, 0.09f, 0.28f);
+
+                if (safeDt > 0.0f)
+                {
+                    beatGlobalEnv *= std::exp(-safeDt / decayTauG);
+                    beatPerGaussEnv *= std::exp(-safeDt / decayTauP);
+                    beatIntensityBoost *= std::exp(-safeDt / decayTauBoost);
+
+                    // Gently relax phrase escalation during quiet breaks (>1.5s without a hit)
+                    if (sinceLastHit > 1.5f)
+                    {
+                        phraseIntensityLevel *= std::exp(-safeDt / 1.2f);
+                        if (sinceLastHit > 3.0f)
+                        {
+                            phraseHitCount = 0;
+                        }
+                    }
+                }
+
+                // Continuous 3-view blend: keep a subtle baseline presence + snappy beat surges,
+                // always leaving Normal view woven in so the splat stays recognizable!
+                const float targetG = std::clamp(0.08f * phraseIntensityLevel + beatGlobalEnv, 0.0f, 0.65f);
+                const float targetP = std::clamp(0.05f * phraseIntensityLevel + beatPerGaussEnv, 0.0f, 0.68f);
+
+                // Ultra-fast attack (~20ms) on hits, smooth tempo-locked release
+                const float aG = (safeDt > 0.0f) ? (1.0f - std::exp(-safeDt / ((targetG > morphGlobalWeight) ? 0.020f : 0.060f))) : 1.0f;
+                const float aP = (safeDt > 0.0f) ? (1.0f - std::exp(-safeDt / ((targetP > morphPerGaussWeight) ? 0.020f : 0.055f))) : 1.0f;
+
+                morphGlobalWeight += (targetG - morphGlobalWeight) * aG;
+                morphPerGaussWeight += (targetP - morphPerGaussWeight) * aP;
+
+                // Cap combined effect weight to <= 0.88 (so at least ~12% Normal anchor remains on peak hits,
+                // and ~80-95% Normal between beats!)
+                const float combined = morphGlobalWeight + morphPerGaussWeight;
+                if (combined > 0.88f)
+                {
+                    const float s = 0.88f / combined;
+                    morphGlobalWeight *= s;
+                    morphPerGaussWeight *= s;
+                }
+
+                // Escalate effective Global + Per-Gaussian intensity per transient hit!
+                effectiveAudioIntensity = std::clamp(
+                    audioIntensity * (0.65f + 0.75f * phraseIntensityLevel + 0.80f * beatIntensityBoost),
+                    0.15f, 6.0f);
+
+                params.intensity = effectiveAudioIntensity;
+                params.globalWeight = morphGlobalWeight;
+                params.perGaussWeight = morphPerGaussWeight;
+            }
+
+            prevAudioTransient = m.transient;
+        }
+    }
+
+    splatRenderer->SetAudioModulation(params);
 }
 
 void App::ProcessEvent(const SDL_Event& event)
@@ -836,8 +1411,15 @@ void App::ProcessEvent(const SDL_Event& event)
 
 void App::UpdateFps(float fps)
 {
+    if (!opt.drawFps)
+    {
+        return;
+    }
     std::string text = "fps: " + std::to_string((int)fps);
-    textRenderer->RemoveText(fpsText);
+    if (fpsText != 0)
+    {
+        textRenderer->RemoveText(fpsText);
+    }
     fpsText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 0), TEXT_NUM_ROWS, WHITE, BLACK, text);
 
 //#define FIND_BEST_NUM_BLOCKS_PER_WORKGROUP
@@ -949,13 +1531,14 @@ bool App::Process(float dt)
     }
 #ifdef USE_SDL
 
+    const float safeDt = std::clamp(dt, 0.001f, 0.1f);
     InputBuddy::Joypad joypad = inputBuddy->GetJoypad();
     float roll = 0.0f;
     roll -= joypad.lb ? 1.0f : 0.0f;
     roll += joypad.rb ? 1.0f : 0.0f;
     flyCam->Process(glm::clamp(joypad.leftStick + virtualLeftStick, -1.0f, 1.0f),
-                    glm::clamp(joypad.rightStick + virtualRightStick, -1.0f, 1.0f) + mouseLookStick / (dt > 0.0f ? dt : 1.0f),
-                    glm::clamp(roll + virtualRoll, -1.0f, 1.0f), glm::clamp(virtualUp, -1.0f, 1.0f), dt);
+                    glm::clamp(joypad.rightStick + virtualRightStick, -1.0f, 1.0f) + mouseLookStick / safeDt,
+                    glm::clamp(roll + virtualRoll, -1.0f, 1.0f), glm::clamp(virtualUp, -1.0f, 1.0f), safeDt);
     mouseLookStick = glm::vec2(0.0f, 0.0f);
 
 #endif
@@ -1064,12 +1647,34 @@ bool App::Render(float dt, const glm::ivec2& windowSize)
         }
         else
         {
+            UpdateAudioModulation(dt);
             splatRenderer->Sort(cameraMat, projMat, viewport, nearFar);
             splatRenderer->Render(cameraMat, projMat, viewport, nearFar);
         }
 
-        if (opt.drawFps)
+        if (depthOverlayRenderer)
         {
+            if (xtionCamera)
+            {
+                depthOverlayRenderer->UpdateFromCamera(*xtionCamera);
+            }
+            depthOverlayRenderer->Render(cameraMat, projMat, viewport, true);
+        }
+
+        if (poseRenderer)
+        {
+            // Live pose integration point:
+            // When NiTE2 or an external 3D pose detector produces camera-space joints (mm),
+            // call poseRenderer->SetSkeleton(jointsCamMm, bones) here each frame.
+            poseRenderer->Render(cameraMat, projMat);
+        }
+
+        if (opt.drawFps || opt.drawXtionHud)
+        {
+            if (opt.drawXtionHud && (frameNum % 6 == 0))
+            {
+                UpdateXtionHudText();
+            }
             textRenderer->Render(cameraMat, projMat, viewport, nearFar);
         }
 

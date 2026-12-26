@@ -5,12 +5,14 @@
 
 #pragma once
 
+#include <deque>
 #include <functional>
 #include <glm/glm.hpp>
 #include <memory>
 #include <string>
 
 #include "maincontext.h"
+#include "XtionTransformConfig.h"
 
 class CamerasConfig;
 class CameraPathRenderer;
@@ -28,6 +30,10 @@ class TextRenderer;
 struct Texture;
 class VrConfig;
 class XrBuddy;
+class XtionCamera;
+class DepthOverlayRenderer;
+class PoseRenderer;
+class AudioAnalyzer;
 
 union SDL_Event;
 
@@ -73,6 +79,7 @@ public:
         bool drawDebug = true;
         bool debugLogging = false;
         bool drawFps = true;
+        bool drawXtionHud = false;
         bool drawCameraFrustums = false;
         bool drawCameraPath = false;
         bool importFullSH = true;
@@ -98,6 +105,47 @@ protected:
     std::shared_ptr<GaussianCloud> gaussianCloud;
     std::shared_ptr<PointRenderer> pointRenderer;
     std::shared_ptr<SplatRenderer> splatRenderer;
+    std::shared_ptr<XtionCamera> xtionCamera;
+    std::shared_ptr<DepthOverlayRenderer> depthOverlayRenderer;
+    std::shared_ptr<PoseRenderer> poseRenderer;
+    std::shared_ptr<AudioAnalyzer> audioAnalyzer;
+    XtionTransformConfig xtionTransformConfig;
+
+    int audioModMode = 0; // 0 = Off, 1 = TransientMorph, 2 = GlobalPulse, 3 = PerGaussian
+    float audioIntensity = 1.8f;
+    bool audioInitAttempted = false;
+
+    // 5-second rolling audio history for adaptive transient detection & 3-view beat blend
+    struct AudioHistorySample
+    {
+        float timeSec = 0.0f;
+        float transient = 0.0f;
+        float low = 0.0f;
+        float mid = 0.0f;
+        float high = 0.0f;
+    };
+
+    std::deque<AudioHistorySample> audioWindow5s;
+    std::deque<float> recentHitTimes5s;
+    float audioClockSec = 0.0f;
+    float lastHitTimeSec = -10.0f;
+    float estimatedBeatPeriodSec = 0.5f; // adapts from 5s inter-onset intervals
+
+    // Simultaneous 3-view blend state (Normal + Global Bloom + Per-Gaussian)
+    int phraseHitCount = 0;         // escalates Global & Per-Gaussian intensity per transient hit
+    float phraseIntensityLevel = 0.0f;
+    float beatGlobalEnv = 0.0f;     // fast beat-locked Global Bloom envelope
+    float beatPerGaussEnv = 0.0f;   // fast beat-locked Per-Gaussian envelope
+    float beatIntensityBoost = 0.0f;
+    float morphGlobalWeight = 0.0f;
+    float morphPerGaussWeight = 0.0f;
+    float effectiveAudioIntensity = 1.8f;
+    float prevAudioTransient = 0.0f;
+
+    void SyncXtionTransform();
+    void UpdateXtionHudText();
+    void EnsureAudioInitialized();
+    void UpdateAudioModulation(float dt = 0.0f);
 
     std::shared_ptr<Program> desktopProgram;
     std::shared_ptr<FrameBuffer> fbo;
@@ -109,10 +157,12 @@ protected:
     glm::vec2 virtualLeftStick;
     glm::vec2 virtualRightStick;
     glm::vec2 mouseLookStick;
+    glm::ivec2 lastMousePos = {0, 0};
     bool mouseLook;
     float virtualRoll;
     float virtualUp;
     uint32_t fpsText;
+    uint32_t xtionHudText = 0;
     uint32_t frameNum;
 
     VoidCallback quitCallback;

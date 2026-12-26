@@ -47,6 +47,18 @@ SplatRenderer::~SplatRenderer()
 {
 }
 
+const char* SplatRenderer::GetAudioModeName(AudioModulationMode mode)
+{
+    switch (mode)
+    {
+    case AudioModulationMode::Off:            return "Off";
+    case AudioModulationMode::TransientMorph: return "3-View Beat Blend";
+    case AudioModulationMode::GlobalPulse:    return "Global Pulse";
+    case AudioModulationMode::PerGaussian:    return "Per-Gaussian";
+    }
+    return "Unknown";
+}
+
 bool SplatRenderer::Init(std::shared_ptr<GaussianCloud> gaussianCloud,
                          bool isFramebufferSRGBEnabledIn, bool useRgcSortOverrideIn)
 {
@@ -203,6 +215,11 @@ void SplatRenderer::Sort(const glm::mat4& cameraMat, const glm::mat4& projMat,
         GL_ERROR_CHECK("SplatRenderer::Render() get-count");
     }
 
+    if (sortCount == 0)
+    {
+        return;
+    }
+
     if (useMultiRadixSort)
     {
         ZoneScopedNC("sort", tracy::Color::Red4);
@@ -317,6 +334,11 @@ void SplatRenderer::Render(const glm::mat4& cameraMat, const glm::mat4& projMat,
 {
     ZoneScoped;
 
+    if (sortCount == 0)
+    {
+        return;
+    }
+
     GL_ERROR_CHECK("SplatRenderer::Render() begin");
 
     {
@@ -333,6 +355,14 @@ void SplatRenderer::Render(const glm::mat4& cameraMat, const glm::mat4& projMat,
         splatProg->SetUniform("viewport", viewport);
         splatProg->SetUniform("projParams", glm::vec4(0.0f, nearFar.x, nearFar.y, 0.0f));
         splatProg->SetUniform("eye", eye);
+        splatProg->SetUniform("uAudioMode", audioMod.mode == AudioModulationMode::Off ? 0 : 1);
+        splatProg->SetUniform("uAudioTransient", audioMod.transient);
+        splatProg->SetUniform("uAudioLow", audioMod.low);
+        splatProg->SetUniform("uAudioMid", audioMod.mid);
+        splatProg->SetUniform("uAudioHigh", audioMod.high);
+        splatProg->SetUniform("uAudioIntensity", audioMod.intensity);
+        splatProg->SetUniform("uAudioGlobalWeight", audioMod.globalWeight);
+        splatProg->SetUniform("uAudioPerGaussWeight", audioMod.perGaussWeight);
 
         splatVao->Bind();
         glDrawElements(GL_POINTS, sortCount, GL_UNSIGNED_INT, nullptr);
