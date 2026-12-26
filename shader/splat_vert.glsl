@@ -361,6 +361,14 @@ void main(void)
     geom_p.x = 0.5f * (WIDTH + (geom_p.x * WIDTH) + (2.0f * X0));
     geom_p.y = 0.5f * (HEIGHT + (geom_p.y * HEIGHT) + (2.0f * Y0));
 
+    // Soften opacity slightly as Gaussians expand during audio modulation so large splats
+    // blend smoothly instead of looking like thick overlapping discs.
+    if (audioScale > 1.0f)
+    {
+        float activeBlend = clamp(uAudioGlobalWeight + uAudioPerGaussWeight, 0.0f, 1.0f);
+        alpha *= mix(1.0f, 1.0f / pow(audioScale, 0.55f), activeBlend);
+    }
+
     // compute radiance from sh
     vec3 v = normalize(modulatedPos - eye);
     vec3 baseRadiance = ComputeRadianceFromSH(v);

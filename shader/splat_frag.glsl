@@ -22,21 +22,19 @@ void main()
     // TODO: Use texture for gaussian evaluation
     // evaluate the gaussian
     mat2 cov2Dinv = mat2(frag_cov2inv.xy, frag_cov2inv.zw);
-    float g = exp(-0.5f * dot(d, cov2Dinv * d));
+    float r2 = dot(d, cov2Dinv * d);
+    float g = exp(-0.5f * r2);
 
-    out_color.rgb = frag_color.a * g * frag_color.rgb;
-    out_color.a = frag_color.a * g;
+    // Smoothly feather the outer Gaussian tail to 0 before the 3.5-sigma quad boundary
+    // so enlarged splats never show hard elliptical edges.
+    float edgeFade = 1.0f - smoothstep(5.0f, 11.5f, r2);
+    float alpha = frag_color.a * g * edgeFade;
 
-    /*
-    // can be used to determine overdraw.
-    float epsilon = 1.0f / 256.0f;
-    out_color.rgb = frag_color.a * g * frag_color.rgb;
-    out_color.rgb = frag_color.rgb * 0.00000001f + vec3(epsilon, epsilon, epsilon);
-    out_color.a = 0.0f;
-    */
-
-    if ((frag_color.a * g) <= (1.0f / 256.0f))
+    if (alpha <= (1.0f / 256.0f))
     {
         discard;
     }
+
+    out_color.rgb = alpha * frag_color.rgb;
+    out_color.a = alpha;
 }

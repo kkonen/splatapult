@@ -366,9 +366,15 @@ void SplatRenderer::Render(const glm::mat4& cameraMat, const glm::mat4& projMat,
         splatProg->SetUniform("uAudioPerGaussWeight", audioMod.perGaussWeight);
         splatProg->SetUniform("uAudioComplementWeight", audioMod.complementWeight);
 
+        GLboolean prevDepthMask = GL_TRUE;
+        glGetBooleanv(GL_DEPTH_WRITEMASK, &prevDepthMask);
+        glDepthMask(GL_FALSE);
+
         splatVao->Bind();
         glDrawElements(GL_POINTS, sortCount, GL_UNSIGNED_INT, nullptr);
         splatVao->Unbind();
+
+        glDepthMask(prevDepthMask);
 
         GL_ERROR_CHECK("SplatRenderer::Render() draw");
     }
