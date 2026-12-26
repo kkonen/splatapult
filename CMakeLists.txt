@@ -123,6 +123,7 @@ add_executable(${PROJECT_NAME}
     src/XtionCamera.cpp
     src/XtionTransformConfig.cpp
     src/DepthOverlayRenderer.cpp
+    src/DepthPoseDetector.cpp
     src/PoseRenderer.cpp
     src/AudioAnalyzer.cpp
 )

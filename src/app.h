@@ -32,6 +32,7 @@ class VrConfig;
 class XrBuddy;
 class XtionCamera;
 class DepthOverlayRenderer;
+class DepthPoseDetector;
 class PoseRenderer;
 class AudioAnalyzer;
 
@@ -81,6 +82,7 @@ public:
         bool drawFps = true;
         bool drawXtionHud = false;
         bool drawXtionFrustum = false;
+        bool depthPoseDetection = false;
         bool drawCameraFrustums = false;
         bool drawCameraPath = false;
         bool importFullSH = true;
@@ -108,13 +110,17 @@ protected:
     std::shared_ptr<SplatRenderer> splatRenderer;
     std::shared_ptr<XtionCamera> xtionCamera;
     std::shared_ptr<DepthOverlayRenderer> depthOverlayRenderer;
+    std::shared_ptr<DepthPoseDetector> depthPoseDetector;
     std::shared_ptr<PoseRenderer> poseRenderer;
     std::shared_ptr<AudioAnalyzer> audioAnalyzer;
     XtionTransformConfig xtionTransformConfig;
     std::string xtionCalibFilename;
     bool xtionCalibSaved = false;
+    uint64_t lastPoseDepthFrameId = 0;
+    bool depthPoseDetected = false;
 
     void DrawXtionFrustumGizmo();
+    void UpdateDepthPoseDetection();
 
     int audioModMode = 0; // 0 = Off, 1 = TransientMorph, 2 = GlobalPulse, 3 = PerGaussian
     float audioIntensity = 1.8f;

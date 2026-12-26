@@ -205,6 +205,7 @@ If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly i
 | `F5` / `F6` | **Save** / **Reload** Xtion-to-splat calibration (`<scene>_xtion_calib.json`, auto-loaded on startup) |
 | `F7` | Toggle 2D depth HUD between **Corner PiP** and **Translucent Full-Screen Alignment Overlay** |
 | `F8` | Toggle 3D **Xtion Camera Frustum & Origin Axes** visual calibration gizmo |
+| `F9` | Toggle built-in **Depth-Based 3D Pose Detection** on/off (works out-of-the-box with a horizontally mounted Xtion Pro or `F4` mockup stream) |
 | `v` | Toggle 3D pose skeleton visibility (off by default; shows built-in 15-joint test skeleton until live joints are fed) |
 | `z` | Toggle skeleton `GL_DEPTH_TEST` (`Occluded` vs. `XRay` always visible) |
 | `j / l`, `u / m`, `i / k` | Calibrate `T_splat_from_cam` translation `X`, `Y`, `Z` (`±0.05 m`; hold `Shift` for `±0.01 m`) |

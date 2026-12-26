@@ -46,6 +46,7 @@
 #include "vrconfig.h"
 #include "XtionCamera.h"
 #include "DepthOverlayRenderer.h"
+#include "DepthPoseDetector.h"
 #include "PoseRenderer.h"
 #include "AudioAnalyzer.h"
 
@@ -276,6 +277,7 @@ Desktop Controls\n\
 * F5 / F6 - save / reload Xtion-to-splat calibration (<scene>_xtion_calib.json)\n\
 * F7 - toggle 2D depth HUD between corner PiP and translucent full-screen alignment overlay\n\
 * F8 - toggle 3D Xtion camera frustum & origin axes calibration gizmo\n\
+* F9 - toggle live depth-based 3D pose detection on/off (horizontal Xtion camera / mockup)\n\
 * v - toggle 3D pose skeleton visibility\n\
 * z - toggle 3D pose skeleton depth test (occluded vs always visible)\n\
 * F2 - toggle Xtion/Pose calibration HUD readout\n\
@@ -607,6 +609,8 @@ bool App::Init()
         return false;
     }
 
+    depthPoseDetector = std::make_shared<DepthPoseDetector>();
+
     // Load saved <scene>_xtion_calib.json if present; otherwise align to initial FlyCam pose.
     std::string xtionCalibBase = GetFilenameWithoutExtension(plyFilename) + "_xtion_calib.json";
     std::string foundCalib = FindConfigFile(plyFilename, xtionCalibBase);
@@ -689,6 +693,10 @@ bool App::Init()
 
             if (poseRenderer)
             {
+                if (viewNum == 0)
+                {
+                    UpdateDepthPoseDetection();
+                }
                 poseRenderer->Render(fullEyeMat, projMat);
             }
         });
@@ -921,6 +929,38 @@ bool App::Init()
         {
             opt.drawXtionFrustum = !opt.drawXtionFrustum;
             Log::I("Xtion camera frustum gizmo: %s\n", opt.drawXtionFrustum ? "ON" : "OFF");
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_F9, [this](bool down, uint16_t mod)
+    {
+        if (down && depthPoseDetector && poseRenderer)
+        {
+            opt.depthPoseDetection = !opt.depthPoseDetection;
+            depthPoseDetector->Reset();
+            lastPoseDepthFrameId = 0;
+            depthPoseDetected = false;
+
+            if (opt.depthPoseDetection)
+            {
+                poseRenderer->ClearSkeleton();
+                poseRenderer->SetEnabled(true);
+                if (!xtionCamera || !xtionCamera->isConnected())
+                {
+                    Log::I("Depth pose detection: ON (waiting for Xtion camera or press F4 for mockup stream)\n");
+                }
+                else
+                {
+                    Log::I("Depth pose detection: ON\n");
+                }
+            }
+            else
+            {
+                poseRenderer->LoadTestSkeleton();
+                poseRenderer->SetEnabled(false);
+                Log::I("Depth pose detection: OFF\n");
+            }
             UpdateXtionHudText();
         }
     });
@@ -1281,9 +1321,15 @@ void App::UpdateXtionHudText()
     }
     const char* calibTag = xtionCalibSaved ? "Saved" : "Unsaved";
     const char* hudStyleTag = (depthOverlayRenderer && depthOverlayRenderer->IsHudFullscreen()) ? "Full" : "PiP";
-    const char* poseStr = (poseRenderer && poseRenderer->IsEnabled())
-                              ? (poseRenderer->IsUsingTestSkeleton() ? "Test" : "Live")
-                              : "Off";
+    const char* poseStr = "Off";
+    if (opt.depthPoseDetection)
+    {
+        poseStr = depthPoseDetected ? "Detect" : "Search";
+    }
+    else if (poseRenderer && poseRenderer->IsEnabled())
+    {
+        poseStr = poseRenderer->IsUsingTestSkeleton() ? "Test" : "Live";
+    }
     const char* poseDepthStr = (poseRenderer && poseRenderer->IsDepthTestEnabled()) ? "Occluded" : "XRay";
 
     const char* audioModeStr = SplatRenderer::GetAudioModeName(
@@ -1402,6 +1448,43 @@ void App::DrawXtionFrustumGizmo()
     debugRenderer->Line(origin, fTR, cyan);
     debugRenderer->Line(origin, fBR, cyan);
     debugRenderer->Line(origin, fBL, cyan);
+}
+
+void App::UpdateDepthPoseDetection()
+{
+    if (!opt.depthPoseDetection || !xtionCamera || !depthPoseDetector || !poseRenderer)
+    {
+        return;
+    }
+
+    if (!xtionCamera->isConnected())
+    {
+        if (depthPoseDetected)
+        {
+            depthPoseDetected = false;
+            poseRenderer->ClearSkeleton();
+        }
+        return;
+    }
+
+    XtionCamera::DepthFrame frame;
+    if (!xtionCamera->getLatestDepthFrameIfNewer(lastPoseDepthFrameId, frame))
+    {
+        return;
+    }
+    lastPoseDepthFrameId = frame.frameId;
+
+    DepthPoseDetector::Result res;
+    if (depthPoseDetector->Detect(frame, xtionCamera->getIntrinsics(), res) && res.detected)
+    {
+        poseRenderer->SetSkeleton(res.jointsCamMm, res.bones);
+        depthPoseDetected = true;
+    }
+    else
+    {
+        poseRenderer->ClearSkeleton();
+        depthPoseDetected = false;
+    }
 }
 
 void App::EnsureAudioInitialized()
@@ -1881,9 +1964,7 @@ bool App::Render(float dt, const glm::ivec2& windowSize)
 
         if (poseRenderer)
         {
-            // Live pose integration point:
-            // When NiTE2 or an external 3D pose detector produces camera-space joints (mm),
-            // call poseRenderer->SetSkeleton(jointsCamMm, bones) here each frame.
+            UpdateDepthPoseDetection();
             poseRenderer->Render(cameraMat, projMat);
         }
 
