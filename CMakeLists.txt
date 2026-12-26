@@ -126,6 +126,7 @@ add_executable(${PROJECT_NAME}
     src/DepthPoseDetector.cpp
     src/PoseRenderer.cpp
     src/AudioAnalyzer.cpp
+    src/CameraTour.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_17)

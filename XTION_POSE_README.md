@@ -108,6 +108,8 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 | `[` / `]` | Decrease / increase audio modulation sensitivity `uAudioIntensity` (`±0.20`/`±0.25`; hold `Shift` for `±0.05`) |
 | `\` | Cycle audio capture device (Roland DUO-CAPTURE / `RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]`) |
 | `'` | Cycle audio input channel: `In1(L)` (Input 1 / Left, default) → `In2(R)` → `Mix(L+R)` |
+| `7` / `8` / `9` | Camera tour: Record viewpoint (`7`), Undo / `Shift+8` Clear (`8`), Play/Pause rhythm-driven tour (`9`) |
+| `,` / `.` / `;` | Camera tour: Base speed down/up (`,` / `.`), Save / `Shift+;` Reload `<scene>_tour.json` (`;`) |
 
 ---
 
@@ -123,5 +125,5 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 
 ## Summary of Files
 
-- **Added:** `src/XtionCamera.h`, `src/XtionCamera.cpp`, `src/XtionTransformConfig.h`, `src/XtionTransformConfig.cpp`, `src/DepthOverlayRenderer.h`, `src/DepthOverlayRenderer.cpp`, `src/DepthPoseDetector.h`, `src/DepthPoseDetector.cpp`, `src/PoseRenderer.h`, `src/PoseRenderer.cpp`, `src/AudioAnalyzer.h`, `src/AudioAnalyzer.cpp`, `shader/depth_points_vert.glsl`, `shader/depth_points_frag.glsl`, `shader/depth_hud_vert.glsl`, `shader/depth_hud_frag.glsl`, `shader/pose_vert.glsl`, `shader/pose_frag.glsl`, `XTION_POSE_README.md`.
+- **Added:** `src/XtionCamera.h`, `src/XtionCamera.cpp`, `src/XtionTransformConfig.h`, `src/XtionTransformConfig.cpp`, `src/DepthOverlayRenderer.h`, `src/DepthOverlayRenderer.cpp`, `src/DepthPoseDetector.h`, `src/DepthPoseDetector.cpp`, `src/PoseRenderer.h`, `src/PoseRenderer.cpp`, `src/AudioAnalyzer.h`, `src/AudioAnalyzer.cpp`, `src/CameraTour.h`, `src/CameraTour.cpp`, `shader/depth_points_vert.glsl`, `shader/depth_points_frag.glsl`, `shader/depth_hud_vert.glsl`, `shader/depth_hud_frag.glsl`, `shader/pose_vert.glsl`, `shader/pose_frag.glsl`, `XTION_POSE_README.md`.
 - **Modified:** `CMakeLists.txt`, `src/app.h`, `src/app.cpp`, `src/sdl_main.cpp`, `src/core/inputbuddy.cpp`, `src/splatrenderer.h`, `src/splatrenderer.cpp`, `shader/splat_vert.glsl`, `shader/splat_frag.glsl`, `README.md`.

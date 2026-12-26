@@ -14,6 +14,8 @@ A real-time **3D Gaussian Splatting** viewer forked from [hyperlogic/splatapult]
 - **3D Pose Skeleton Rendering & Live Calibration** (`PoseRenderer` + `XtionTransformConfig`):
   - Renders 3D camera-space joints (mm) as shaded spheres and bones as line segments sharing the exact `T_splat_from_cam` transform with the depth point cloud, with toggleable `GL_DEPTH_TEST` (occluded vs. X-ray).
   - Includes a toggleable 15-joint NiTE2-compatible test skeleton and live translation/rotation/scale calibration hotkeys.
+- **Rhythm-Driven Camera Viewpoint Tour** (`CameraTour`):
+  - Record custom viewpoints (`7`), preview the smooth 3D Catmull-Rom flight path, save/load `<scene>_tour.json` (`;`), and glide between viewpoints (`9`) with velocity surging on detected beats and floating in slow motion between kicks.
 - **Safe `.ply`-Only Mode:** Launches cleanly with only a `.ply` file when no Xtion camera, pose stream, or audio server is available (all overlays and audio modulation default to **Off** on startup).
 
 ---
@@ -202,6 +204,15 @@ If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly i
 | `[` / `]` | Decrease / increase base modulation sensitivity (`±0.20` / `±0.25`; hold `Shift` for `±0.05`) |
 | `\` | Cycle audio input: `RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]` |
 | `'` | Cycle audio input channel: `In1(L)` (Input 1 / Left, default) → `In2(R)` → `Mix(L+R)` |
+
+### Rhythm-Driven Camera Viewpoint Tour
+| Hotkey | Action |
+|---|---|
+| `7` | Record current camera viewpoint (shows golden spline path preview while paused) |
+| `8` / `Shift+8` | Undo last recorded viewpoint / Clear all viewpoints |
+| `9` | Play / Pause rhythm-driven camera tour (velocity surges on detected beats & floats between kicks) |
+| `,` / `.` | Decrease / Increase camera tour base speed |
+| `;` / `Shift+;` | Save / Reload camera tour (`<scene>_tour.json`, auto-loaded on startup) |
 
 ### Xtion Pro Depth Overlay, 3D Pose & Live `T_splat_from_cam` Calibration
 | Hotkey | Action |

@@ -49,6 +49,7 @@
 #include "DepthPoseDetector.h"
 #include "PoseRenderer.h"
 #include "AudioAnalyzer.h"
+#include "CameraTour.h"
 
 enum optionIndex
 {
@@ -172,6 +173,15 @@ static std::string MakeXtionCalibFilename(const std::string& plyFilename)
     std::filesystem::path plyPath(plyFilename);
     std::filesystem::path directory = plyPath.parent_path();
     std::string plyNoExt = GetFilenameWithoutExtension(plyFilename) + "_xtion_calib.json";
+    std::filesystem::path configPath = directory / plyNoExt;
+    return configPath.string();
+}
+
+static std::string MakeCameraTourFilename(const std::string& plyFilename)
+{
+    std::filesystem::path plyPath(plyFilename);
+    std::filesystem::path directory = plyPath.parent_path();
+    std::string plyNoExt = GetFilenameWithoutExtension(plyFilename) + "_tour.json";
     std::filesystem::path configPath = directory / plyNoExt;
     return configPath.string();
 }
@@ -312,6 +322,11 @@ Desktop Controls\n\
 * [ / ] - decrease / increase audio reactivity sensitivity (hold Shift for fine step)\n\
 * \\ - cycle audio capture device (Roland DUO-CAPTURE / mic / Demo Beat / loopback)\n\
 * ' - cycle audio input channel: In1(L) / In2(R) / Mix(L+R)\n\
+* 7 - record current camera viewpoint for rhythm-driven tour\n\
+* 8 - undo last recorded viewpoint (Shift+8 to clear all)\n\
+* 9 - play / pause rhythm-driven camera tour between recorded viewpoints\n\
+* , / . - decrease / increase camera tour base speed\n\
+* ; - save camera tour (<scene>_tour.json; Shift+; to reload)\n\
 \n\
 VR Controls\n\
 ---------------\n\
@@ -675,6 +690,16 @@ bool App::Init()
     // Audio capture is initialized lazily when the user enables audio reactivity ('r' or '\'),
     // keeping .ply-only startup completely clean with zero PulseAudio overhead.
     UpdateAudioModulation();
+
+    cameraTour = std::make_shared<CameraTour>();
+    std::string tourBase = GetFilenameWithoutExtension(plyFilename) + "_tour.json";
+    std::string foundTour = FindConfigFile(plyFilename, tourBase);
+    cameraTourFilename = foundTour.empty() ? MakeCameraTourFilename(plyFilename) : foundTour;
+    if (!foundTour.empty() && cameraTour->LoadJson(foundTour))
+    {
+        Log::I("Loaded %zu camera tour viewpoints from \"%s\"\n",
+               cameraTour->GetViewpointCount(), foundTour.c_str());
+    }
 
     if (opt.vrMode)
     {
@@ -1210,6 +1235,110 @@ bool App::Init()
         }
     });
 
+    // Rhythm-driven camera viewpoint tour hotkeys
+    inputBuddy->OnKey(SDLK_7, [this](bool down, uint16_t mod)
+    {
+        if (down && cameraTour && flyCam)
+        {
+            cameraTour->AddViewpoint(flyCam->GetCameraMat());
+            Log::I("CameraTour: recorded viewpoint #%zu\n", cameraTour->GetViewpointCount());
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_8, [this](bool down, uint16_t mod)
+    {
+        if (down && cameraTour)
+        {
+            if (mod & KMOD_SHIFT)
+            {
+                cameraTour->Clear();
+                Log::I("CameraTour: cleared all viewpoints\n");
+            }
+            else if (cameraTour->RemoveLastViewpoint())
+            {
+                Log::I("CameraTour: removed last viewpoint (%zu remaining)\n", cameraTour->GetViewpointCount());
+            }
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_9, [this](bool down, uint16_t mod)
+    {
+        if (down && cameraTour)
+        {
+            if (!cameraTour->IsPlaying() && cameraTour->GetViewpointCount() < 2)
+            {
+                Log::I("CameraTour: record at least 2 viewpoints with [7] before playing\n");
+            }
+            else
+            {
+                if (!cameraTour->IsPlaying())
+                {
+                    // Lazily initialize audio so rhythm detection can drive camera velocity
+                    EnsureAudioInitialized();
+                }
+                const bool playing = cameraTour->TogglePlay();
+                Log::I("CameraTour: %s (%zu viewpoints)\n",
+                       playing ? "PLAYING (rhythm-driven)" : "PAUSED",
+                       cameraTour->GetViewpointCount());
+            }
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_COMMA, [this](bool down, uint16_t mod)
+    {
+        if (down && cameraTour)
+        {
+            cameraTour->SetBaseSpeed(std::max(0.08f, cameraTour->GetBaseSpeed() * 0.80f));
+            Log::I("CameraTour base speed: %.2f\n", cameraTour->GetBaseSpeed());
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_PERIOD, [this](bool down, uint16_t mod)
+    {
+        if (down && cameraTour)
+        {
+            cameraTour->SetBaseSpeed(std::min(4.00f, cameraTour->GetBaseSpeed() * 1.25f));
+            Log::I("CameraTour base speed: %.2f\n", cameraTour->GetBaseSpeed());
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_SEMICOLON, [this](bool down, uint16_t mod)
+    {
+        if (down && cameraTour && !cameraTourFilename.empty())
+        {
+            if (mod & KMOD_SHIFT)
+            {
+                if (cameraTour->LoadJson(cameraTourFilename))
+                {
+                    Log::I("CameraTour: reloaded %zu viewpoints from \"%s\"\n",
+                           cameraTour->GetViewpointCount(), cameraTourFilename.c_str());
+                }
+                else
+                {
+                    Log::W("CameraTour: could not load \"%s\"\n", cameraTourFilename.c_str());
+                }
+            }
+            else
+            {
+                if (cameraTour->GetViewpointCount() == 0)
+                {
+                    Log::W("CameraTour: no viewpoints recorded yet to save\n");
+                }
+                else if (cameraTour->SaveJson(cameraTourFilename))
+                {
+                    Log::I("CameraTour: saved %zu viewpoints to \"%s\"\n",
+                           cameraTour->GetViewpointCount(), cameraTourFilename.c_str());
+                }
+            }
+            UpdateXtionHudText();
+        }
+    });
+
     inputBuddy->OnKey(SDLK_RETURN, [this, vrConfigFilename](bool down, uint16_t mod)
     {
         if (down)
@@ -1431,6 +1560,25 @@ void App::UpdateXtionHudText()
         am = audioAnalyzer->GetMetrics();
     }
 
+    char tourLine[160];
+    if (cameraTour && cameraTour->IsPlaying())
+    {
+        std::snprintf(tourLine, sizeof(tourLine),
+                      "Tour: PLAY (%zu pts, seg %d, spd=%.2f, vel=%.2fx, ~%.0fbpm)",
+                      cameraTour->GetViewpointCount(),
+                      cameraTour->GetCurrentSegment() + 1,
+                      cameraTour->GetBaseSpeed(),
+                      cameraTour->GetCurrentVelocityMultiplier(),
+                      cameraTour->GetEstimatedBpm());
+    }
+    else
+    {
+        std::snprintf(tourLine, sizeof(tourLine),
+                      "Tour: IDLE (%zu pts, spd=%.2f)",
+                      cameraTour ? cameraTour->GetViewpointCount() : 0,
+                      cameraTour ? cameraTour->GetBaseSpeed() : 0.0f);
+    }
+
     const char* controlsHelp =
         "\n--- Controls (F2 hide) ---\n"
         "Depth: [o] Mode  [F3] 3D Cloud  [F4] Mockup  [F7] PiP/Full  [F8] Frustum\n"
@@ -1438,9 +1586,10 @@ void App::UpdateXtionHudText()
         "Calib: [j/l u/m i/k] Move  [1-6] Pitch/Yaw/Roll  [-/=] Scale  [Shift]=Fine\n"
         "       [b] AlignCam  [0] Reset  [F5/F6] Save/Load  [x] PrintMat\n"
         "Audio: [r] Mode  [[/]] Intensity  [\\] Source/DemoBeat  ['] Ch(In1/In2/Mix)\n"
+        "Tour:  [7] RecPt  [8/Sh+8] Undo/Clr  [9] Play/Pause  [,/.] Spd  [;/Sh+;] Save/Ld\n"
         "Move:  [WASD] Fly  [T/G] Up/Dn  [Q/E] Roll  [Drag/Arrows] Look  [F1] FPS";
 
-    char buf[1024];
+    char buf[1280];
     const bool is3ViewHud =
         (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph) ||
          audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorphComplement));
@@ -1449,7 +1598,7 @@ void App::UpdateXtionHudText()
         const float normalW = std::max(0.0f, 1.0f - std::clamp(morphGlobalWeight + morphPerGaussWeight, 0.0f, 1.0f));
         const float estBpm = (estimatedBeatPeriodSec > 0.1f) ? (60.0f / estimatedBeatPeriodSec) : 0.0f;
         std::snprintf(buf, sizeof(buf),
-                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | Tr=%.2f L=%.2f M=%.2f H=%.2f%s",
+                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | Tr=%.2f L=%.2f M=%.2f H=%.2f\n%s%s",
                       camStr, depthModeStr, hudStyleTag, poseStr, poseDepthStr, calibTag,
                       xtionTransformConfig.translation.x,
                       xtionTransformConfig.translation.y,
@@ -1462,12 +1611,13 @@ void App::UpdateXtionHudText()
                       effectiveAudioIntensity, audioDevStr.c_str(),
                       recentHitTimes5s.size(), estBpm,
                       am.transient, am.low, am.mid, am.high,
+                      tourLine,
                       controlsHelp);
     }
     else
     {
         std::snprintf(buf, sizeof(buf),
-                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nAudioLvl: Tr=%.2f L=%.2f M=%.2f H=%.2f%s",
+                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nAudioLvl: Tr=%.2f L=%.2f M=%.2f H=%.2f\n%s%s",
                       camStr, depthModeStr, hudStyleTag, poseStr, poseDepthStr, calibTag,
                       xtionTransformConfig.translation.x,
                       xtionTransformConfig.translation.y,
@@ -1478,10 +1628,11 @@ void App::UpdateXtionHudText()
                       xtionTransformConfig.scale,
                       audioModeStr, audioIntensity, audioDevStr.c_str(),
                       am.transient, am.low, am.mid, am.high,
+                      tourLine,
                       controlsHelp);
     }
 
-    xtionHudText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 2), 40, WHITE, BLACK, buf);
+    xtionHudText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 2), 42, WHITE, BLACK, buf);
 }
 
 void App::DrawXtionFrustumGizmo()
@@ -1551,6 +1702,45 @@ void App::DrawXtionFrustumGizmo()
     debugRenderer->Line(origin, fTR, cyan);
     debugRenderer->Line(origin, fBR, cyan);
     debugRenderer->Line(origin, fBL, cyan);
+}
+
+void App::DrawCameraTourGizmo()
+{
+    if (!debugRenderer || !cameraTour || cameraTour->IsPlaying() || cameraTour->GetViewpointCount() == 0)
+    {
+        return;
+    }
+
+    const auto& vps = cameraTour->GetViewpoints();
+    const glm::vec3 gold(1.0f, 0.80f, 0.15f);
+    const glm::vec3 magenta(1.0f, 0.25f, 0.85f);
+
+    // Draw small orientation axes at each recorded viewpoint
+    for (const auto& vp : vps)
+    {
+        const glm::vec3 fwd = vp.rot * glm::vec3(0.0f, 0.0f, -0.25f);
+        const glm::vec3 up  = vp.rot * glm::vec3(0.0f, 0.15f, 0.0f);
+        debugRenderer->Line(vp.pos, vp.pos + fwd, magenta);
+        debugRenderer->Line(vp.pos, vp.pos + up, gold);
+    }
+
+    // Draw smooth spline path preview between recorded viewpoints
+    if (vps.size() >= 2)
+    {
+        constexpr int SUBDIVS = 16;
+        const int segCount = static_cast<int>(vps.size());
+        for (int s = 0; s < segCount; ++s)
+        {
+            glm::vec3 prevPos = glm::vec3(cameraTour->EvaluatePose(s, 0.0f)[3]);
+            for (int k = 1; k <= SUBDIVS; ++k)
+            {
+                const float t = static_cast<float>(k) / static_cast<float>(SUBDIVS);
+                glm::vec3 curPos = glm::vec3(cameraTour->EvaluatePose(s, t)[3]);
+                debugRenderer->Line(prevPos, curPos, gold);
+                prevPos = curPos;
+            }
+        }
+    }
 }
 
 void App::UpdateDepthPoseDetection()
@@ -1939,14 +2129,32 @@ bool App::Process(float dt)
 #ifdef USE_SDL
 
     const float safeDt = std::clamp(dt, 0.001f, 0.1f);
-    InputBuddy::Joypad joypad = inputBuddy->GetJoypad();
-    float roll = 0.0f;
-    roll -= joypad.lb ? 1.0f : 0.0f;
-    roll += joypad.rb ? 1.0f : 0.0f;
-    flyCam->Process(glm::clamp(joypad.leftStick + virtualLeftStick, -1.0f, 1.0f),
-                    glm::clamp(joypad.rightStick + virtualRightStick, -1.0f, 1.0f) + mouseLookStick / safeDt,
-                    glm::clamp(roll + virtualRoll, -1.0f, 1.0f), glm::clamp(virtualUp, -1.0f, 1.0f), safeDt);
-    mouseLookStick = glm::vec2(0.0f, 0.0f);
+    if (cameraTour && cameraTour->IsPlaying())
+    {
+        AudioMetrics am{};
+        const bool audioActive = (audioAnalyzer && audioAnalyzer->IsCapturing());
+        if (audioActive)
+        {
+            am = audioAnalyzer->GetMetrics();
+        }
+        glm::mat4 tourCamMat(1.0f);
+        if (cameraTour->Update(safeDt, am, audioActive, tourCamMat))
+        {
+            flyCam->SetCameraMat(tourCamMat);
+        }
+        mouseLookStick = glm::vec2(0.0f, 0.0f);
+    }
+    else
+    {
+        InputBuddy::Joypad joypad = inputBuddy->GetJoypad();
+        float roll = 0.0f;
+        roll -= joypad.lb ? 1.0f : 0.0f;
+        roll += joypad.rb ? 1.0f : 0.0f;
+        flyCam->Process(glm::clamp(joypad.leftStick + virtualLeftStick, -1.0f, 1.0f),
+                        glm::clamp(joypad.rightStick + virtualRightStick, -1.0f, 1.0f) + mouseLookStick / safeDt,
+                        glm::clamp(roll + virtualRoll, -1.0f, 1.0f), glm::clamp(virtualUp, -1.0f, 1.0f), safeDt);
+        mouseLookStick = glm::vec2(0.0f, 0.0f);
+    }
 
 #endif
     return true;
@@ -2034,6 +2242,7 @@ bool App::Render(float dt, const glm::ivec2& windowSize)
         if (opt.drawDebug)
         {
             DrawXtionFrustumGizmo();
+            DrawCameraTourGizmo();
             debugRenderer->Render(cameraMat, projMat, viewport, nearFar);
         }
 

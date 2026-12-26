@@ -71,9 +71,10 @@ void FlyCam::Process(const glm::vec2& leftStickIn, const glm::vec2& rightStickIn
     Decompose(cameraMat, &unusedScale, &rot);
 }
 
-void FlyCam::SetCameraMat(const glm::mat4& cameraMat)
+void FlyCam::SetCameraMat(const glm::mat4& cameraMatIn)
 {
-    pos = glm::vec3(cameraMat[3]);
-    rot = glm::normalize(glm::quat(glm::mat3(cameraMat)));
+    pos = glm::vec3(cameraMatIn[3]);
+    rot = glm::normalize(glm::quat(glm::mat3(cameraMatIn)));
     vel = glm::vec3(0.0f, 0.0f, 0.0f);
+    cameraMat = MakeMat4(rot, pos);
 }

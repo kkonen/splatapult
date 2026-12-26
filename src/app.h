@@ -35,6 +35,7 @@ class DepthOverlayRenderer;
 class DepthPoseDetector;
 class PoseRenderer;
 class AudioAnalyzer;
+class CameraTour;
 
 union SDL_Event;
 
@@ -115,13 +116,16 @@ protected:
     std::shared_ptr<DepthPoseDetector> depthPoseDetector;
     std::shared_ptr<PoseRenderer> poseRenderer;
     std::shared_ptr<AudioAnalyzer> audioAnalyzer;
+    std::shared_ptr<CameraTour> cameraTour;
     XtionTransformConfig xtionTransformConfig;
     std::string xtionCalibFilename;
+    std::string cameraTourFilename;
     bool xtionCalibSaved = false;
     uint64_t lastPoseDepthFrameId = 0;
     bool depthPoseDetected = false;
 
     void DrawXtionFrustumGizmo();
+    void DrawCameraTourGizmo();
     void UpdateDepthPoseDetection();
 
     int audioModMode = 0; // 0=Off, 1=3-View Beat Blend, 2=3-View+Complement, 3=GlobalPulse, 4=PerGaussian
