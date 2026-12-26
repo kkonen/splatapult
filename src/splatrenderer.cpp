@@ -51,10 +51,11 @@ const char* SplatRenderer::GetAudioModeName(AudioModulationMode mode)
 {
     switch (mode)
     {
-    case AudioModulationMode::Off:            return "Off";
-    case AudioModulationMode::TransientMorph: return "3-View Beat Blend";
-    case AudioModulationMode::GlobalPulse:    return "Global Pulse";
-    case AudioModulationMode::PerGaussian:    return "Per-Gaussian";
+    case AudioModulationMode::Off:                      return "Off";
+    case AudioModulationMode::TransientMorph:           return "3-View Beat Blend";
+    case AudioModulationMode::TransientMorphComplement: return "3-View + Neon";
+    case AudioModulationMode::GlobalPulse:              return "Global Pulse";
+    case AudioModulationMode::PerGaussian:              return "Per-Gaussian";
     }
     return "Unknown";
 }
@@ -363,6 +364,7 @@ void SplatRenderer::Render(const glm::mat4& cameraMat, const glm::mat4& projMat,
         splatProg->SetUniform("uAudioIntensity", audioMod.intensity);
         splatProg->SetUniform("uAudioGlobalWeight", audioMod.globalWeight);
         splatProg->SetUniform("uAudioPerGaussWeight", audioMod.perGaussWeight);
+        splatProg->SetUniform("uAudioComplementWeight", audioMod.complementWeight);
 
         splatVao->Bind();
         glDrawElements(GL_POINTS, sortCount, GL_UNSIGNED_INT, nullptr);

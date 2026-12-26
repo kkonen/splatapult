@@ -27,8 +27,9 @@ public:
     {
         Off = 0,
         TransientMorph = 1,
-        GlobalPulse = 2,
-        PerGaussian = 3
+        TransientMorphComplement = 2,
+        GlobalPulse = 3,
+        PerGaussian = 4
     };
 
     struct AudioModulationParams
@@ -41,6 +42,7 @@ public:
         float intensity = 1.0f;
         float globalWeight = 0.0f;
         float perGaussWeight = 0.0f;
+        float complementWeight = 0.0f;
     };
 
     SplatRenderer();

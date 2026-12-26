@@ -25,6 +25,7 @@ uniform float uAudioHigh;
 uniform float uAudioIntensity;
 uniform float uAudioGlobalWeight;    // 0..1 blend weight for Global Pulse
 uniform float uAudioPerGaussWeight;  // 0..1 blend weight for Per-Gaussian
+uniform float uAudioComplementWeight;// 0..1 color-complement interpolation weight on Per-Gaussian scale-up
 uniform int uAudioMode;              // 0 = Off, 1 = Active (weights control blend)
 
 in vec4 position;  // center of the gaussian in object coordinates, (with alpha crammed in to w)
@@ -158,11 +159,12 @@ vec3 AudioHashVec3(uint id)
     );
 }
 
-void ComputeAudioModulation(vec3 splatPos, out float scaleMul, out vec3 posOffset, out float colorBoost)
+void ComputeAudioModulation(vec3 splatPos, out float scaleMul, out vec3 posOffset, out float colorBoost, out float complementMix)
 {
     scaleMul = 1.0f;
     posOffset = vec3(0.0f);
     colorBoost = 1.0f;
+    complementMix = 0.0f;
 
     float gW = clamp(uAudioGlobalWeight, 0.0f, 1.0f);
     float pW = clamp(uAudioPerGaussWeight, 0.0f, 1.0f);
@@ -233,6 +235,48 @@ void ComputeAudioModulation(vec3 splatPos, out float scaleMul, out vec3 posOffse
     scaleMul = clamp(normalW * 1.0f + blendTotal * combinedEffectScale, 0.15f, 3.0f);
     posOffset = pW * perGaussOffset;
     colorBoost = normalW * 1.0f + gW * globalColorBoost + pW * perGaussColorBoost;
+
+    // Subtle, moody color shift on expanding Gaussians (kept restrained so real colors breathe through)
+    float scaleIncrease = smoothstep(0.10f, 0.90f, (perGaussScale - 1.0f) / 1.05f);
+    float beatDrive = clamp(pW * 1.45f, 0.0f, 1.0f);
+    complementMix = clamp(scaleIncrease * beatDrive * clamp(uAudioComplementWeight, 0.0f, 1.0f), 0.0f, 0.65f);
+}
+
+vec3 ComputeNeonTriToneShift(vec3 rgb, float mixStrength)
+{
+    vec3 c = clamp(rgb, 0.0f, 1.0f);
+    float lum = dot(c, vec3(0.299f, 0.587f, 0.114f));
+    float tone = clamp(0.25f + lum * 0.75f, 0.0f, 1.0f);
+
+    // Deterministic per-Gaussian palette selection: purple, crimson red, and deep obsidian black
+    vec3 h = AudioHashVec3(uint(gl_VertexID) ^ 0x517cc1b7u);
+    vec3 targetColor;
+    float localStrength = mixStrength;
+
+    if (h.x < 0.36f)
+    {
+        // Restrained deep violet / soft neon purple
+        vec3 darkViolet = vec3(0.16f, 0.03f, 0.30f);
+        vec3 softPurple = vec3(0.50f, 0.10f, 0.76f);
+        targetColor = mix(darkViolet, softPurple, tone);
+        localStrength *= 0.80f;
+    }
+    else if (h.x < 0.72f)
+    {
+        // Moody crimson / neon red
+        vec3 darkCrimson = vec3(0.30f, 0.02f, 0.05f);
+        vec3 neonRed     = vec3(0.88f, 0.08f, 0.14f);
+        targetColor = mix(darkCrimson, neonRed, tone);
+        localStrength *= 0.88f;
+    }
+    else
+    {
+        // Deep ink black / obsidian void accents for dramatic dark contrast
+        targetColor = vec3(0.015f, 0.010f, 0.020f);
+        localStrength = clamp(mixStrength * 1.25f, 0.0f, 0.85f);
+    }
+
+    return mix(rgb, targetColor, clamp(localStrength, 0.0f, 1.0f));
 }
 
 #ifdef FRAMEBUFFER_SRGB
@@ -266,7 +310,8 @@ void main(void)
     float audioScale;
     vec3 audioPosOffset;
     float audioColorBoost;
-    ComputeAudioModulation(position.xyz, audioScale, audioPosOffset, audioColorBoost);
+    float audioComplementMix;
+    ComputeAudioModulation(position.xyz, audioScale, audioPosOffset, audioColorBoost, audioComplementMix);
     vec3 modulatedPos = position.xyz + audioPosOffset;
     vec4 t = viewMat * vec4(modulatedPos, 1.0f);
 
@@ -318,7 +363,15 @@ void main(void)
 
     // compute radiance from sh
     vec3 v = normalize(modulatedPos - eye);
-    geom_color = vec4(ComputeRadianceFromSH(v) * audioColorBoost, alpha);
+    vec3 baseRadiance = ComputeRadianceFromSH(v);
+    float finalColorBoost = audioColorBoost;
+    if (audioComplementMix > 0.0001f)
+    {
+        baseRadiance = ComputeNeonTriToneShift(baseRadiance, audioComplementMix);
+        // Keep dark black accents deep and red/purple rich without washing out
+        finalColorBoost = mix(audioColorBoost, 1.0f, clamp(audioComplementMix * 1.4f, 0.0f, 1.0f));
+    }
+    geom_color = vec4(baseRadiance * finalColorBoost, alpha);
 
 #ifdef FRAMEBUFFER_SRGB
     // The SIBR reference renderer uses sRGB throughout,

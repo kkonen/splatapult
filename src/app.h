@@ -122,7 +122,7 @@ protected:
     void DrawXtionFrustumGizmo();
     void UpdateDepthPoseDetection();
 
-    int audioModMode = 0; // 0 = Off, 1 = TransientMorph, 2 = GlobalPulse, 3 = PerGaussian
+    int audioModMode = 0; // 0=Off, 1=3-View Beat Blend, 2=3-View+Complement, 3=GlobalPulse, 4=PerGaussian
     float audioIntensity = 1.8f;
     bool audioInitAttempted = false;
 

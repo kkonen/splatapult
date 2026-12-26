@@ -288,7 +288,7 @@ Desktop Controls\n\
 * b - align Xtion transform to current camera pose\n\
 * 0 - reset Xtion transform to default\n\
 * x - print current Xtion modelTransform to console\n\
-* r - cycle audio-reactive splat mode (Off / 3-View Beat Blend / Global Pulse / Per-Gaussian)\n\
+* r - cycle audio-reactive splat mode (Off / 3-View Beat Blend / 3-View + Complement / Global Pulse / Per-Gaussian)\n\
 * [ / ] - decrease / increase audio reactivity sensitivity (hold Shift for fine step)\n\
 * \\ - cycle audio capture device (mic vs. desktop loopback/monitor)\n\
 \n\
@@ -1085,12 +1085,19 @@ bool App::Init()
     {
         if (down)
         {
-            audioModMode = (audioModMode + 1) % 4;
+            const int prevMode = audioModMode;
+            audioModMode = (audioModMode + 1) % 5;
             if (audioModMode != 0)
             {
                 EnsureAudioInitialized();
             }
-            if (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph))
+            const bool entering3View =
+                (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph) ||
+                 audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorphComplement));
+            const bool was3View =
+                (prevMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph) ||
+                 prevMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorphComplement));
+            if (entering3View && !was3View)
             {
                 audioWindow5s.clear();
                 recentHitTimes5s.clear();
@@ -1381,7 +1388,10 @@ void App::UpdateXtionHudText()
         "Move:  [WASD] Fly  [T/G] Up/Dn  [Q/E] Roll  [Drag/Arrows] Look  [F1] FPS";
 
     char buf[1024];
-    if (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph))
+    const bool is3ViewHud =
+        (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph) ||
+         audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorphComplement));
+    if (is3ViewHud)
     {
         const float normalW = std::max(0.0f, 1.0f - std::clamp(morphGlobalWeight + morphPerGaussWeight, 0.0f, 1.0f));
         const float estBpm = (estimatedBeatPeriodSec > 0.1f) ? (60.0f / estimatedBeatPeriodSec) : 0.0f;
@@ -1568,7 +1578,8 @@ void App::UpdateAudioModulation(float dt)
                 params.globalWeight = 0.0f;
                 params.perGaussWeight = 1.0f;
             }
-            else if (modeEnum == SplatRenderer::AudioModulationMode::TransientMorph)
+            else if (modeEnum == SplatRenderer::AudioModulationMode::TransientMorph ||
+                     modeEnum == SplatRenderer::AudioModulationMode::TransientMorphComplement)
             {
                 const float safeDt = std::clamp(dt, 0.0f, 0.1f);
                 audioClockSec += safeDt;
@@ -1733,6 +1744,8 @@ void App::UpdateAudioModulation(float dt)
                 params.intensity = effectiveAudioIntensity;
                 params.globalWeight = morphGlobalWeight;
                 params.perGaussWeight = morphPerGaussWeight;
+                params.complementWeight =
+                    (modeEnum == SplatRenderer::AudioModulationMode::TransientMorphComplement) ? 1.0f : 0.0f;
             }
 
             prevAudioTransient = m.transient;

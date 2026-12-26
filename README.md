@@ -192,7 +192,7 @@ If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly i
 ### Audio-Reactive Splat Modulation
 | Hotkey | Action |
 |---|---|
-| `r` | Cycle mode: `Off` → **`3-View Beat Blend`** (5s adaptive window) → `Global Pulse` → `Per-Gaussian` |
+| `r` | Cycle mode: `Off` → **`3-View Beat Blend`** → **`3-View + Neon`** (neon purple/magenta shift on per-Gaussian expansion) → `Global Pulse` → `Per-Gaussian` |
 | `[` / `]` | Decrease / increase base modulation sensitivity (`±0.20` / `±0.25`; hold `Shift` for `±0.05`) |
 | `\` | Cycle audio input: `RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]` |
 

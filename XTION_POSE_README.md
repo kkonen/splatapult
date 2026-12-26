@@ -98,7 +98,7 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 | `b` | Align `modelTransform` to the current `FlyCam` pose |
 | `0` | Reset `modelTransform` to default (`T=(0,0,0), R=(180,0,0), S=1.0`) |
 | `x` | Print current `XtionTransformConfig` values and 4×4 `T_splat_from_cam` matrix to stdout |
-| `r` | Cycle audio-reactive splat mode: `Off` → `3-View Beat Blend` → `Global Pulse` → `Per-Gaussian` (`Off` by default) |
+| `r` | Cycle audio-reactive splat mode: `Off` → `3-View Beat Blend` → `3-View + Neon` → `Global Pulse` → `Per-Gaussian` (`Off` by default) |
 | `[` / `]` | Decrease / increase audio modulation sensitivity `uAudioIntensity` (`±0.20`/`±0.25`; hold `Shift` for `±0.05`) |
 | `\` | Cycle audio capture device (`RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]`) |
 
