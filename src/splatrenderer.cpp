@@ -14,6 +14,9 @@
 #include <GL/glew.h>
 #endif
 
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <glm/gtc/matrix_transform.hpp>
 
 #ifdef TRACY_ENABLE
@@ -115,17 +118,19 @@ bool SplatRenderer::Init(std::shared_ptr<GaussianCloud> gaussianCloud,
         }
     }
 
-    // build posVec
+    // build posVec (storing real opacity in w so invisible splats can be skipped during sort)
     size_t numGaussians = gaussianCloud->GetNumGaussians();
     posVec.reserve(numGaussians);
     gaussianCloud->ForEachPosWithAlpha([this](const float* pos)
     {
-        posVec.emplace_back(glm::vec4(pos[0], pos[1], pos[2], 1.0f));
+        posVec.emplace_back(glm::vec4(pos[0], pos[1], pos[2], pos[3]));
     });
 
     BuildVertexArrayObject(gaussianCloud);
 
     depthVec.resize(numGaussians);
+    useCpuBucketSort = !useMultiRadixSort;
+    hasValidSort = false;
 
     if (useMultiRadixSort)
     {
@@ -144,19 +149,21 @@ bool SplatRenderer::Init(std::shared_ptr<GaussianCloud> gaussianCloud,
         valBuffer = std::make_shared<BufferObject>(GL_SHADER_STORAGE_BUFFER, indexVec, GL_DYNAMIC_STORAGE_BIT);
         valBuffer2 = std::make_shared<BufferObject>(GL_SHADER_STORAGE_BUFFER, indexVec, GL_DYNAMIC_STORAGE_BIT);
         posBuffer = std::make_shared<BufferObject>(GL_SHADER_STORAGE_BUFFER, posVec);
+
+        atomicCounterVec.resize(1, 0);
+        atomicCounterBuffer = std::make_shared<BufferObject>(GL_ATOMIC_COUNTER_BUFFER, atomicCounterVec, GL_DYNAMIC_STORAGE_BIT | GL_MAP_READ_BIT);
     }
     else
     {
-        Log::I("using rgc::radix_sort\n");
-        keyBuffer = std::make_shared<BufferObject>(GL_SHADER_STORAGE_BUFFER, depthVec, GL_DYNAMIC_STORAGE_BIT);
-        valBuffer = std::make_shared<BufferObject>(GL_SHADER_STORAGE_BUFFER, indexVec, GL_DYNAMIC_STORAGE_BIT);
-        posBuffer = std::make_shared<BufferObject>(GL_SHADER_STORAGE_BUFFER, posVec);
-
-        sorter = std::make_shared<rgc::radix_sort::sorter>(numGaussians);
+        Log::I("using fast O(N) 16-bit CPU bucket sort (double-buffered EBO)\n");
+        cpuVisibleIndices.resize(numGaussians);
+        cpuVisibleBuckets.resize(numGaussians);
+        cpuSortedIndices.resize(numGaussians);
+        cpuBucketCounts.resize(65536, 0);
+        cpuIndexBuffers[0] = splatVao->GetElementBuffer();
+        cpuIndexBuffers[1] = std::make_shared<BufferObject>(GL_ELEMENT_ARRAY_BUFFER, indexVec, GL_DYNAMIC_STORAGE_BIT);
+        cpuIndexBufIdx = 0;
     }
-
-    atomicCounterVec.resize(1, 0);
-    atomicCounterBuffer = std::make_shared<BufferObject>(GL_ATOMIC_COUNTER_BUFFER, atomicCounterVec, GL_DYNAMIC_STORAGE_BIT | GL_MAP_READ_BIT);
 
     GL_ERROR_CHECK("SplatRenderer::Init() end");
 
@@ -167,11 +174,129 @@ void SplatRenderer::Sort(const glm::mat4& cameraMat, const glm::mat4& projMat,
                          const glm::vec4& viewport, const glm::vec2& nearFar)
 {
     ZoneScoped;
+    (void)viewport;
 
     GL_ERROR_CHECK("SplatRenderer::Sort() begin");
 
+    // Skip redundant re-sorting when camera pose and projection barely changed
+    const glm::vec3 camPos = glm::vec3(cameraMat[3]);
+    const glm::vec3 camFwd = glm::normalize(-glm::vec3(cameraMat[2]));
+    if (hasValidSort)
+    {
+        const float posDelta2 = glm::dot(camPos - lastSortCamPos, camPos - lastSortCamPos);
+        const float fwdDot = glm::dot(camFwd, lastSortCamFwd);
+        const bool projSame = (std::fabs(projMat[0][0] - lastSortProjMat[0][0]) < 1e-4f &&
+                               std::fabs(projMat[1][1] - lastSortProjMat[1][1]) < 1e-4f);
+        if (projSame && posDelta2 < (0.004f * 0.004f) && fwdDot > 0.99996f)
+        {
+            return;
+        }
+    }
+    lastSortCamPos = camPos;
+    lastSortCamFwd = camFwd;
+    lastSortProjMat = projMat;
+    hasValidSort = true;
+
     const size_t numPoints = posVec.size();
-    glm::mat4 modelViewMat = glm::inverse(cameraMat);
+    const glm::mat4 modelViewMat = glm::inverse(cameraMat);
+
+    if (useCpuBucketSort)
+    {
+        // Fast O(N) frustum cull + 1-pass 16-bit depth bucket sort (65,536 depth bins, back-to-front)
+        const glm::mat4 mvp = projMat * modelViewMat;
+        const float m00 = mvp[0][0], m10 = mvp[1][0], m20 = mvp[2][0], m30 = mvp[3][0];
+        const float m01 = mvp[0][1], m11 = mvp[1][1], m21 = mvp[2][1], m31 = mvp[3][1];
+        const float m03 = mvp[0][3], m13 = mvp[1][3], m23 = mvp[2][3], m33 = mvp[3][3];
+
+        constexpr uint32_t NUM_BUCKETS = 65536u;
+        constexpr float CLIP = 1.35f;
+        const float zNear = std::max(nearFar.x, 0.01f);
+        const float zFar = std::max(nearFar.y, zNear + 1.0f);
+        // Log-compressed depth quantization gives fine precision near the camera and huge range far away
+        const float logMin = std::log2(zNear);
+        const float invLogSpan = static_cast<float>(NUM_BUCKETS - 1u) / (std::log2(zFar) - logMin);
+
+        std::memset(cpuBucketCounts.data(), 0, NUM_BUCKETS * sizeof(uint32_t));
+
+        uint32_t visCount = 0;
+        const glm::vec4* __restrict posPtr = posVec.data();
+        uint32_t* __restrict visIdx = cpuVisibleIndices.data();
+        uint16_t* __restrict visBkt = cpuVisibleBuckets.data();
+        uint32_t* __restrict counts = cpuBucketCounts.data();
+
+        for (uint32_t i = 0; i < static_cast<uint32_t>(numPoints); ++i)
+        {
+            const glm::vec4 p = posPtr[i];
+            if (p.w <= (1.0f / 255.0f))
+            {
+                continue;
+            }
+            const float w = m03 * p.x + m13 * p.y + m23 * p.z + m33;
+            if (w <= zNear || w >= zFar)
+            {
+                continue;
+            }
+            const float clipLimit = CLIP * w;
+            const float cx = m00 * p.x + m10 * p.y + m20 * p.z + m30;
+            if (cx < -clipLimit || cx > clipLimit)
+            {
+                continue;
+            }
+            const float cy = m01 * p.x + m11 * p.y + m21 * p.z + m31;
+            if (cy < -clipLimit || cy > clipLimit)
+            {
+                continue;
+            }
+
+            // Fast IEEE-754 float log2 approximation (accurate to ~0.04, monotonic -> exact depth order!)
+            uint32_t wBits;
+            std::memcpy(&wBits, &w, sizeof(uint32_t));
+            const float approxLog2 = static_cast<float>(wBits) * (1.0f / 8388608.0f) - 127.0f;
+            int q = static_cast<int>((approxLog2 - logMin) * invLogSpan);
+            if (q < 0) q = 0;
+            else if (q >= static_cast<int>(NUM_BUCKETS)) q = static_cast<int>(NUM_BUCKETS - 1u);
+
+            // Invert bucket so farthest Gaussians sort first (back-to-front alpha blending)
+            const uint16_t bucket = static_cast<uint16_t>((NUM_BUCKETS - 1u) - static_cast<uint32_t>(q));
+            visIdx[visCount] = i;
+            visBkt[visCount] = bucket;
+            counts[bucket]++;
+            ++visCount;
+        }
+
+        sortCount = visCount;
+        if (sortCount == 0)
+        {
+            return;
+        }
+
+        // Exclusive prefix sum over 65,536 buckets
+        uint32_t offset = 0;
+        for (uint32_t b = 0; b < NUM_BUCKETS; ++b)
+        {
+            const uint32_t c = counts[b];
+            counts[b] = offset;
+            offset += c;
+        }
+
+        // Scatter into sorted index array
+        uint32_t* __restrict sortedOut = cpuSortedIndices.data();
+        for (uint32_t k = 0; k < visCount; ++k)
+        {
+            sortedOut[counts[visBkt[k]]++] = visIdx[k];
+        }
+
+        // Double-buffered EBO upload avoids stalling the GPU while the previous frame draws
+        cpuIndexBufIdx = 1 - cpuIndexBufIdx;
+        auto& activeEbo = cpuIndexBuffers[cpuIndexBufIdx];
+        splatVao->SetElementBuffer(activeEbo);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, activeEbo->GetObj());
+        glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(sortCount * sizeof(uint32_t)), sortedOut);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+
+        GL_ERROR_CHECK("SplatRenderer::Sort() cpu-bucket-sort");
+        return;
+    }
 
     bool useMultiRadixSort = GLEW_KHR_shader_subgroup && !useRgcSortOverride;
 

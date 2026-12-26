@@ -78,6 +78,19 @@ protected:
     std::vector<glm::vec4> posVec;
     std::vector<uint32_t> atomicCounterVec;
 
+    // Fast O(N) 1-pass 16-bit CPU bucket sort scratch buffers (used when KHR_shader_subgroup is unavailable)
+    std::vector<uint32_t> cpuVisibleIndices;
+    std::vector<uint16_t> cpuVisibleBuckets;
+    std::vector<uint32_t> cpuBucketCounts;
+    std::vector<uint32_t> cpuSortedIndices;
+    std::shared_ptr<BufferObject> cpuIndexBuffers[2];
+    int cpuIndexBufIdx = 0;
+    bool useCpuBucketSort = false;
+    bool hasValidSort = false;
+    glm::vec3 lastSortCamPos = glm::vec3(0.0f);
+    glm::vec3 lastSortCamFwd = glm::vec3(0.0f, 0.0f, -1.0f);
+    glm::mat4 lastSortProjMat = glm::mat4(0.0f);
+
     std::shared_ptr<BufferObject> gaussianDataBuffer;
     std::shared_ptr<BufferObject> keyBuffer;
     std::shared_ptr<BufferObject> keyBuffer2;

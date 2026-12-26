@@ -36,26 +36,28 @@ void main()
     float WIDTH = viewport.z;
     float HEIGHT = viewport.w;
 
-    mat2 cov2D = mat2(geom_cov2[0].xy, geom_cov2[0].zw);
-
-    // we pass the inverse of the 2d covariance matrix to the pixel shader, to avoid doing a matrix inverse per pixel.
-    mat2 cov2Dinv = inverseMat2(cov2D);
-    vec4 cov2Dinv4 = vec4(cov2Dinv[0], cov2Dinv[1]); // cram it into a vec4
+    // Early discard near-transparent splats before computing covariance inverse / ellipse
+    if (geom_color[0].a <= (1.0f / 255.0f))
+    {
+        return;
+    }
 
     // discard splats that end up outside of a guard band
     vec4 p4 = gl_in[0].gl_Position;
     vec3 ndcP = p4.xyz / p4.w;
     if (ndcP.z < 0.25f ||
-        ndcP.x > 2.0f || ndcP.x < -2.0f ||
-        ndcP.y > 2.0f || ndcP.y < -2.0f)
+        ndcP.x > 1.6f || ndcP.x < -1.6f ||
+        ndcP.y > 1.6f || ndcP.y < -1.6f)
     {
         // discard this point
         return;
     }
 
+    mat2 cov2D = mat2(geom_cov2[0].xy, geom_cov2[0].zw);
+
     // compute 2d extents for the splat, using covariance matrix ellipse
     // see https://cookierobotics.com/007/
-    float k = 3.5f;
+    float k = 2.65f;
     float a = cov2D[0][0];
     float b = cov2D[0][1];
     float c = cov2D[1][1];
@@ -63,7 +65,23 @@ void main()
     float amco2 = (a - c) / 2.0f;
     float term = sqrt(amco2 * amco2 + b * b);
     float maj = apco2 + term;
-    float min = apco2 - term;
+    float minorEig = max(apco2 - term, 0.0f);
+
+    float r1 = k * sqrt(maj);
+    float r2 = k * sqrt(minorEig);
+    if (r1 < 0.50f)
+    {
+        return;
+    }
+
+    // Cap extreme expanded quad sizes to prevent massive full-screen fragment overdraw
+    float maxRadius = 0.14f * max(WIDTH, HEIGHT);
+    r1 = min(r1, maxRadius);
+    r2 = min(r2, maxRadius);
+
+    // we pass the inverse of the 2d covariance matrix to the pixel shader, to avoid doing a matrix inverse per pixel.
+    mat2 cov2Dinv = inverseMat2(cov2D);
+    vec4 cov2Dinv4 = vec4(cov2Dinv[0], cov2Dinv[1]); // cram it into a vec4
 
     float theta;
     if (b == 0.0f)
@@ -75,8 +93,6 @@ void main()
         theta = atan(maj - a, b);
     }
 
-    float r1 = k * sqrt(maj);
-    float r2 = k * sqrt(min);
     vec2 majAxis = vec2(r1 * cos(theta), r1 * sin(theta));
     vec2 minAxis = vec2(r2 * cos(theta + radians(90.0f)), r2 * sin(theta + radians(90.0f)));
 

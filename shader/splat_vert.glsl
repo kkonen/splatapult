@@ -307,6 +307,14 @@ void main(void)
 {
     // t is in view coordinates
     float alpha = position.w;
+    if (alpha <= (1.0f / 255.0f))
+    {
+        gl_Position = vec4(0.0f, 0.0f, -10.0f, 1.0f);
+        geom_color = vec4(0.0f);
+        geom_cov2 = vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        geom_p = vec2(0.0f);
+        return;
+    }
     float audioScale;
     vec3 audioPosOffset;
     float audioColorBoost;
@@ -314,6 +322,14 @@ void main(void)
     ComputeAudioModulation(position.xyz, audioScale, audioPosOffset, audioColorBoost, audioComplementMix);
     vec3 modulatedPos = position.xyz + audioPosOffset;
     vec4 t = viewMat * vec4(modulatedPos, 1.0f);
+    if (t.z >= -projParams.y)
+    {
+        gl_Position = vec4(0.0f, 0.0f, -10.0f, 1.0f);
+        geom_color = vec4(0.0f);
+        geom_cov2 = vec4(1.0f, 0.0f, 0.0f, 1.0f);
+        geom_p = vec2(0.0f);
+        return;
+    }
 
     //float X0 = viewport.x;
     float X0 = viewport.x * (0.00001f * projParams.y);  // one weird hack to prevent projParams from being compiled away

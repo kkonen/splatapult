@@ -110,6 +110,7 @@ splatapult [OPTIONS] FILE.ply
   -h, --help        Print usage and controls
   -d, --debug       Enable verbose debug logging (shows audio/camera init & mode switches)
   --nosh            Skip full spherical harmonics (higher FPS & lower VRAM on large .ply files / iGPUs)
+  --max-splats=N    Prune loaded cloud to N highest-priority splats (great for Intel NUCs / iGPUs)
   --audio-device=NAME  Prefer a specific PulseAudio capture device (e.g. DUO-CAPTURE)
   --audio-channel=CH   Audio input channel: 1 (Input 1/Left, default), 2 (Input 2/Right), or mix
   -f, --fullscreen  Launch fullscreen

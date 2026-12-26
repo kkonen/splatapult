@@ -63,6 +63,7 @@ enum optionIndex
     NOSH,
     AUDIO_DEV,
     AUDIO_CH,
+    MAX_SPLATS,
 };
 
 struct Arg : public option::Arg
@@ -93,6 +94,7 @@ const option::Descriptor usage[] =
     { NOSH, 0, "", "nosh", option::Arg::None,             "  --nosh            Don't load/render full sh, this will reduce memory usage and higher performance" },
     { AUDIO_DEV, 0, "", "audio-device", Arg::Required,    "  --audio-device=NAME  Prefer PulseAudio capture source matching NAME (e.g. DUO-CAPTURE)" },
     { AUDIO_CH, 0, "", "audio-channel", Arg::Required,    "  --audio-channel=CH   Audio input channel: 1 (Input 1/Left, default), 2 (Input 2/Right), or mix" },
+    { MAX_SPLATS, 0, "", "max-splats", Arg::Required,     "  --max-splats=N       Prune loaded cloud to N highest-priority splats (great for iGPUs/NUCs)" },
     { UNKNOWN, 0, "", "", option::Arg::None,              "\nExamples:\n  splatapult data/test.ply\n  splatapult --audio-device=DUO-CAPTURE --audio-channel=1 data/test.ply" },
     { 0, 0, 0, 0, 0, 0}
 };
@@ -426,6 +428,22 @@ App::ParseResult App::ParseArguments(int argc, const char* argv[])
         }
     }
 
+    if (options[MAX_SPLATS] && options[MAX_SPLATS].arg)
+    {
+        try
+        {
+            long val = std::stol(options[MAX_SPLATS].arg);
+            if (val > 0)
+            {
+                opt.maxSplats = static_cast<uint32_t>(val);
+            }
+        }
+        catch (...)
+        {
+            Log::W("Invalid --max-splats value \"%s\"; ignoring\n", options[MAX_SPLATS].arg);
+        }
+    }
+
     bool unknownOptionFound = false;
     for (option::Option* opt = options[UNKNOWN]; opt; opt = opt->next())
     {
@@ -631,12 +649,14 @@ bool App::Init()
         return false;
     }
 
-#if 0
-    const uint32_t SPLAT_COUNT = 25000;
-    glm::vec3 focalPoint = flyCam->GetCameraMat()[3];
-    //gaussianCloud->PruneSplats(glm::vec3(flyCam->GetCameraMat()[3]), SPLAT_COUNT);
-    gaussianCloud->PruneSplats(focalPoint, SPLAT_COUNT);
-#endif
+    if (opt.maxSplats > 0 && gaussianCloud->GetNumGaussians() > opt.maxSplats)
+    {
+        const size_t beforeCount = gaussianCloud->GetNumGaussians();
+        glm::vec3 focalPoint = glm::vec3(flyCam->GetCameraMat()[3]);
+        gaussianCloud->PruneSplats(focalPoint, opt.maxSplats);
+        Log::I("Pruned GaussianCloud from %zu to %zu splats (--max-splats=%u)\n",
+               beforeCount, gaussianCloud->GetNumGaussians(), opt.maxSplats);
+    }
 
     splatRenderer = std::make_shared<SplatRenderer>();
 #if __ANDROID__

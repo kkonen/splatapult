@@ -87,6 +87,7 @@ public:
         bool drawCameraFrustums = false;
         bool drawCameraPath = false;
         bool importFullSH = true;
+        uint32_t maxSplats = 0; // 0 = no limit (use all splats from .ply)
         std::string audioDevice;
         int audioChannel = 0; // 0 = In1(L), 1 = In2(R), 2 = Mix(L+R)
     };
