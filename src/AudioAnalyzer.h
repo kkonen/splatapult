@@ -7,11 +7,19 @@
 #include <string>
 #include <vector>
 
+enum class AudioInputChannel
+{
+    Input1Left = 0,  // Channel 1 / Left (e.g. Roland DUO-CAPTURE EX Input 1)
+    Input2Right = 1, // Channel 2 / Right
+    MixLR = 2        // Mono mix of Left + Right
+};
+
 struct AudioDeviceInfo
 {
     std::string name;        // Backend device name (e.g., "RDPSource", "RDPSink.monitor")
     std::string description; // Human-readable description
     bool isMonitor = false;  // True for system/desktop loopback monitor sources
+    uint8_t channels = 1;    // Native channel count reported by PulseAudio
 };
 
 struct AudioMetrics
@@ -59,6 +67,12 @@ public:
     bool SelectDeviceByName(const std::string& nameOrSubstring);
     bool CycleDevice();
 
+    // Channel selection for multi-channel interfaces (e.g. Roland DUO-CAPTURE EX Input 1 = Left)
+    void SetInputChannel(AudioInputChannel ch);
+    AudioInputChannel GetInputChannel() const;
+    AudioInputChannel CycleInputChannel();
+    static const char* GetInputChannelName(AudioInputChannel ch);
+
     void SetConfig(const AudioAnalyzerConfig& cfg);
     AudioAnalyzerConfig GetConfig() const;
 
@@ -72,7 +86,7 @@ private:
     std::unique_ptr<Impl> impl;
 
     void ProcessSamples(const float* samples, size_t count);
-    void ProcessSamplesS16(const int16_t* samples, size_t count);
+    void ProcessSamplesS16(const int16_t* samples, size_t frameCount, int numChannels);
     void ResetDspState();
     bool OpenStreamLocked(int deviceIndex);
     void CloseStreamLocked();
@@ -125,5 +139,7 @@ private:
 
     std::atomic<bool> capturing{false};
     std::atomic<bool> demoBeatEnabled{false};
+    std::atomic<int> inputChannel{static_cast<int>(AudioInputChannel::Input1Left)};
+    std::atomic<int> activeStreamChannels{1};
     uint64_t demoStartNs = 0;
 };

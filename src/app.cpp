@@ -60,6 +60,24 @@ enum optionIndex
     FP16,
     FP32,
     NOSH,
+    AUDIO_DEV,
+    AUDIO_CH,
+};
+
+struct Arg : public option::Arg
+{
+    static option::ArgStatus Required(const option::Option& option, bool msg)
+    {
+        if (option.arg != nullptr && option.arg[0] != '\0')
+        {
+            return option::ARG_OK;
+        }
+        if (msg)
+        {
+            std::cerr << "Option '" << option.name << "' requires an argument\n";
+        }
+        return option::ARG_ILLEGAL;
+    }
 };
 
 const option::Descriptor usage[] =
@@ -72,7 +90,9 @@ const option::Descriptor usage[] =
     { FP16, 0, "", "fp16", option::Arg::None,             "  --fp16            Use 16-bit half-precision floating frame buffer, to reduce color banding artifacts" },
     { FP32, 0, "", "fp32", option::Arg::None,             "  --fp32            Use 32-bit floating point frame buffer, to reduce color banding even more" },
     { NOSH, 0, "", "nosh", option::Arg::None,             "  --nosh            Don't load/render full sh, this will reduce memory usage and higher performance" },
-    { UNKNOWN, 0, "", "", option::Arg::None,              "\nExamples:\n  splataplut data/test.ply\n  splatapult -v data/test.ply" },
+    { AUDIO_DEV, 0, "", "audio-device", Arg::Required,    "  --audio-device=NAME  Prefer PulseAudio capture source matching NAME (e.g. DUO-CAPTURE)" },
+    { AUDIO_CH, 0, "", "audio-channel", Arg::Required,    "  --audio-channel=CH   Audio input channel: 1 (Input 1/Left, default), 2 (Input 2/Right), or mix" },
+    { UNKNOWN, 0, "", "", option::Arg::None,              "\nExamples:\n  splatapult data/test.ply\n  splatapult --audio-device=DUO-CAPTURE --audio-channel=1 data/test.ply" },
     { 0, 0, 0, 0, 0, 0}
 };
 
@@ -288,9 +308,10 @@ Desktop Controls\n\
 * b - align Xtion transform to current camera pose\n\
 * 0 - reset Xtion transform to default\n\
 * x - print current Xtion modelTransform to console\n\
-* r - cycle audio-reactive splat mode (Off / 3-View Beat Blend / 3-View + Complement / Global Pulse / Per-Gaussian)\n\
+* r - cycle audio-reactive splat mode (Off / 3-View Beat Blend / 3-View + Neon / Global Pulse / Per-Gaussian)\n\
 * [ / ] - decrease / increase audio reactivity sensitivity (hold Shift for fine step)\n\
-* \\ - cycle audio capture device (mic vs. desktop loopback/monitor)\n\
+* \\ - cycle audio capture device (Roland DUO-CAPTURE / mic / Demo Beat / loopback)\n\
+* ' - cycle audio input channel: In1(L) / In2(R) / Mix(L+R)\n\
 \n\
 VR Controls\n\
 ---------------\n\
@@ -368,6 +389,27 @@ App::ParseResult App::ParseArguments(int argc, const char* argv[])
     }
 
     opt.importFullSH = options[NOSH] ? false : true;
+
+    if (options[AUDIO_DEV] && options[AUDIO_DEV].arg)
+    {
+        opt.audioDevice = options[AUDIO_DEV].arg;
+    }
+    if (options[AUDIO_CH] && options[AUDIO_CH].arg)
+    {
+        std::string chArg = options[AUDIO_CH].arg;
+        if (chArg == "1" || chArg == "l" || chArg == "L" || chArg == "left")
+        {
+            opt.audioChannel = 0;
+        }
+        else if (chArg == "2" || chArg == "r" || chArg == "R" || chArg == "right")
+        {
+            opt.audioChannel = 1;
+        }
+        else if (chArg == "mix" || chArg == "both" || chArg == "mono")
+        {
+            opt.audioChannel = 2;
+        }
+    }
 
     bool unknownOptionFound = false;
     for (option::Option* opt = options[UNKNOWN]; opt; opt = opt->next())
@@ -629,6 +671,7 @@ bool App::Init()
     SyncXtionTransform();
 
     audioAnalyzer = std::make_shared<AudioAnalyzer>();
+    audioAnalyzer->SetInputChannel(static_cast<AudioInputChannel>(opt.audioChannel));
     // Audio capture is initialized lazily when the user enables audio reactivity ('r' or '\'),
     // keeping .ply-only startup completely clean with zero PulseAudio overhead.
     UpdateAudioModulation();
@@ -1158,6 +1201,15 @@ bool App::Init()
         }
     });
 
+    inputBuddy->OnKey(SDLK_QUOTE, [this](bool down, uint16_t mod)
+    {
+        if (down && audioAnalyzer)
+        {
+            audioAnalyzer->CycleInputChannel();
+            UpdateXtionHudText();
+        }
+    });
+
     inputBuddy->OnKey(SDLK_RETURN, [this, vrConfigFilename](bool down, uint16_t mod)
     {
         if (down)
@@ -1374,7 +1426,8 @@ void App::UpdateXtionHudText()
     AudioMetrics am{};
     if (audioAnalyzer && audioAnalyzer->IsCapturing())
     {
-        audioDevStr = audioAnalyzer->GetActiveDeviceName();
+        audioDevStr = audioAnalyzer->GetActiveDeviceName() + " | " +
+                      AudioAnalyzer::GetInputChannelName(audioAnalyzer->GetInputChannel());
         am = audioAnalyzer->GetMetrics();
     }
 
@@ -1384,7 +1437,7 @@ void App::UpdateXtionHudText()
         "Pose:  [F9] Live Detect  [F10] Pose-Only  [v] Test Skel  [z] DepthTest\n"
         "Calib: [j/l u/m i/k] Move  [1-6] Pitch/Yaw/Roll  [-/=] Scale  [Shift]=Fine\n"
         "       [b] AlignCam  [0] Reset  [F5/F6] Save/Load  [x] PrintMat\n"
-        "Audio: [r] Mode  [[/]] Intensity  [\\] Source/DemoBeat\n"
+        "Audio: [r] Mode  [[/]] Intensity  [\\] Source/DemoBeat  ['] Ch(In1/In2/Mix)\n"
         "Move:  [WASD] Fly  [T/G] Up/Dn  [Q/E] Roll  [Drag/Arrows] Look  [F1] FPS";
 
     char buf[1024];
@@ -1542,7 +1595,8 @@ void App::EnsureAudioInitialized()
     if (audioAnalyzer && !audioAnalyzer->IsCapturing())
     {
         audioInitAttempted = true;
-        audioAnalyzer->Init();
+        audioAnalyzer->SetInputChannel(static_cast<AudioInputChannel>(opt.audioChannel));
+        audioAnalyzer->Init(opt.audioDevice);
     }
 }
 

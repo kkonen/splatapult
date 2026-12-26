@@ -108,6 +108,8 @@ splatapult [OPTIONS] FILE.ply
   -h, --help        Print usage and controls
   -d, --debug       Enable verbose debug logging (shows audio/camera init & mode switches)
   --nosh            Skip full spherical harmonics (higher FPS & lower VRAM on large .ply files / iGPUs)
+  --audio-device=NAME  Prefer a specific PulseAudio capture device (e.g. DUO-CAPTURE)
+  --audio-channel=CH   Audio input channel: 1 (Input 1/Left, default), 2 (Input 2/Right), or mix
   -f, --fullscreen  Launch fullscreen
   --fp16 / --fp32   16-bit or 32-bit floating-point framebuffer
   -v, --openxr      Launch in VR mode using OpenXR runtime
@@ -124,6 +126,10 @@ WSLg exposes two PulseAudio capture devices (`PULSE_SERVER=unix:/mnt/wslg/PulseS
 | `RDP Source [Mic]` | Bridges your **Windows 11 default Recording device** into WSL2. |
 | `Demo Beat (120 BPM)` | Built-in synthetic kick/snare/hi-hat generator for instant visual testing. |
 | `Monitor of RDP Sink [Loopback]` | Captures audio played by **Linux apps running inside WSL2**. |
+
+**To use Input 1 of a Roland DUO-CAPTURE EX (or any 2-channel USB audio interface):**
+- **On Windows 11 + WSL2 (easiest):** In Windows Sound (`mmsys.cpl` → *Recording* tab), set **IN 1 (DUO-CAPTURE EX)** (or **IN 1-2 (DUO-CAPTURE EX)**) as the **Default Recording Device**. WSLg's `RDP Source` automatically bridges it into Splatapult.
+- **On native Linux (e.g. Intel NUC) or WSL2 via `usbipd`:** Splatapult automatically detects and prefers a connected `DUO-CAPTURE` / `Roland` interface in native 2-channel stereo and **defaults to Input 1 (Left channel)** with zero bleed or attenuation from Input 2. You can also pass `--audio-device=DUO-CAPTURE --audio-channel=1` or press **`'`** live to cycle `In1(L)` / `In2(R)` / `Mix(L+R)`.
 
 **To make Splatapult react to Windows desktop music (Spotify, Chrome, Ableton, etc.):**
 1. Install a virtual audio loopback cable on Windows (e.g., **VB-Cable** or **VoiceMeeter**), or enable Windows **Stereo Mix** (`mmsys.cpl` → *Recording* tab).
@@ -195,6 +201,7 @@ If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly i
 | `r` | Cycle mode: `Off` → **`3-View Beat Blend`** → **`3-View + Neon`** (neon purple/magenta shift on per-Gaussian expansion) → `Global Pulse` → `Per-Gaussian` |
 | `[` / `]` | Decrease / increase base modulation sensitivity (`±0.20` / `±0.25`; hold `Shift` for `±0.05`) |
 | `\` | Cycle audio input: `RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]` |
+| `'` | Cycle audio input channel: `In1(L)` (Input 1 / Left, default) → `In2(R)` → `Mix(L+R)` |
 
 ### Xtion Pro Depth Overlay, 3D Pose & Live `T_splat_from_cam` Calibration
 | Hotkey | Action |

@@ -86,6 +86,8 @@ public:
         bool drawCameraFrustums = false;
         bool drawCameraPath = false;
         bool importFullSH = true;
+        std::string audioDevice;
+        int audioChannel = 0; // 0 = In1(L), 1 = In2(R), 2 = Mix(L+R)
     };
 
 protected:

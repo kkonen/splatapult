@@ -1,6 +1,7 @@
 #include "AudioAnalyzer.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -25,6 +26,17 @@ float TimeConstAlpha(float dtSec, float tauMs)
         return 1.0f;
     }
     return 1.0f - std::exp(-dtSec / (tauMs * 0.001f));
+}
+
+bool ContainsCaseInsensitive(const std::string& haystack, const std::string& needle)
+{
+    if (needle.empty()) return false;
+    auto toLower = [](unsigned char c) { return static_cast<char>(std::tolower(c)); };
+    std::string h = haystack;
+    std::string n = needle;
+    std::transform(h.begin(), h.end(), h.begin(), toLower);
+    std::transform(n.begin(), n.end(), n.begin(), toLower);
+    return h.find(n) != std::string::npos;
 }
 } // namespace
 
@@ -142,6 +154,7 @@ struct AudioAnalyzer::Impl
             dev.name = info->name;
             dev.description = info->description ? info->description : info->name;
             dev.isMonitor = (info->monitor_of_sink != PA_INVALID_INDEX);
+            dev.channels = static_cast<uint8_t>(std::clamp<int>(info->sample_spec.channels, 1, 8));
             self->impl->probedDevices.push_back(std::move(dev));
         }
     }
@@ -176,10 +189,11 @@ struct AudioAnalyzer::Impl
             }
             if (data != nullptr)
             {
-                const size_t sampleCount = nbytes / sizeof(int16_t);
-                if (sampleCount > 0)
+                const int ch = std::max(1, self->activeStreamChannels.load(std::memory_order_acquire));
+                const size_t frameCount = nbytes / (sizeof(int16_t) * static_cast<size_t>(ch));
+                if (frameCount > 0)
                 {
-                    self->ProcessSamplesS16(static_cast<const int16_t*>(data), sampleCount);
+                    self->ProcessSamplesS16(static_cast<const int16_t*>(data), frameCount, ch);
                 }
             }
             // Drop both real audio fragments and silent holes (data == nullptr, nbytes > 0)
@@ -329,22 +343,37 @@ bool AudioAnalyzer::Init(const std::string& preferredDevice)
             devices = impl->probedDevices;
         }
 
-        // Choose initial device: preferredDevice > default source > first available
-        int chosenIdx = 0;
+        // Choose initial device: preferredDevice > Roland/DUO-CAPTURE interface > default source > first available
+        int chosenIdx = -1;
         if (!preferredDevice.empty())
         {
             for (size_t i = 0; i < impl->probedDevices.size(); ++i)
             {
-                if (impl->probedDevices[i].name == preferredDevice ||
-                    impl->probedDevices[i].name.find(preferredDevice) != std::string::npos ||
-                    impl->probedDevices[i].description.find(preferredDevice) != std::string::npos)
+                if (ContainsCaseInsensitive(impl->probedDevices[i].name, preferredDevice) ||
+                    ContainsCaseInsensitive(impl->probedDevices[i].description, preferredDevice))
                 {
                     chosenIdx = static_cast<int>(i);
                     break;
                 }
             }
         }
-        else if (!impl->defaultSourceName.empty())
+        if (chosenIdx < 0)
+        {
+            // Auto-prefer Roland DUO-CAPTURE EX hardware input if directly attached to Linux/WSL
+            for (size_t i = 0; i < impl->probedDevices.size(); ++i)
+            {
+                if (!impl->probedDevices[i].isMonitor &&
+                    (ContainsCaseInsensitive(impl->probedDevices[i].name, "DUO-CAPTURE") ||
+                     ContainsCaseInsensitive(impl->probedDevices[i].description, "DUO-CAPTURE") ||
+                     ContainsCaseInsensitive(impl->probedDevices[i].name, "Roland") ||
+                     ContainsCaseInsensitive(impl->probedDevices[i].description, "Roland")))
+                {
+                    chosenIdx = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        if (chosenIdx < 0 && !impl->defaultSourceName.empty())
         {
             for (size_t i = 0; i < impl->probedDevices.size(); ++i)
             {
@@ -354,6 +383,10 @@ bool AudioAnalyzer::Init(const std::string& preferredDevice)
                     break;
                 }
             }
+        }
+        if (chosenIdx < 0)
+        {
+            chosenIdx = 0;
         }
 
         const bool streamOk = OpenStreamLocked(chosenIdx);
@@ -366,11 +399,13 @@ bool AudioAnalyzer::Init(const std::string& preferredDevice)
             return false;
         }
 
-        Log::I("AudioAnalyzer: capturing from [%d/%zu] %s (%s)%s\n",
+        Log::I("AudioAnalyzer: capturing from [%d/%zu] %s (%s) %uch [%s]%s\n",
                chosenIdx + 1, impl->probedDevices.size(),
                impl->probedDevices[chosenIdx].description.c_str(),
                impl->probedDevices[chosenIdx].name.c_str(),
-               impl->probedDevices[chosenIdx].isMonitor ? " [Loopback]" : " [Mic]");
+               static_cast<unsigned>(impl->probedDevices[chosenIdx].channels),
+               GetInputChannelName(GetInputChannel()),
+               impl->probedDevices[chosenIdx].isMonitor ? " [Loopback]" : " [Input]");
         return true;
     }
     catch (const std::exception& e)
@@ -406,10 +441,15 @@ bool AudioAnalyzer::OpenStreamLocked(int deviceIndex)
     CloseStreamLocked();
     ResetDspState();
 
+    // Use the device's native channel count (1 for WSLg RDPSource, 2 for stereo interfaces
+    // like Roland DUO-CAPTURE EX so Input 1 (Left) can be isolated without mono downmix).
+    const uint8_t streamCh = static_cast<uint8_t>(std::clamp<int>(impl->probedDevices[deviceIndex].channels, 1, 2));
+    activeStreamChannels.store(streamCh, std::memory_order_release);
+
     pa_sample_spec spec{};
     spec.format = PA_SAMPLE_S16LE;
     spec.rate = static_cast<uint32_t>(SAMPLE_RATE);
-    spec.channels = 1;
+    spec.channels = streamCh;
 
     impl->stream = pa_stream_new(impl->context, "splatapult-capture", &spec, nullptr);
     if (!impl->stream)
@@ -524,23 +564,54 @@ void AudioAnalyzer::Shutdown()
     }
 }
 
-void AudioAnalyzer::ProcessSamplesS16(const int16_t* samples, size_t count)
+void AudioAnalyzer::ProcessSamplesS16(const int16_t* samples, size_t frameCount, int numChannels)
 {
-    if (!samples || count == 0)
+    if (!samples || frameCount == 0 || numChannels <= 0)
     {
         return;
     }
 
+    const auto chMode = static_cast<AudioInputChannel>(inputChannel.load(std::memory_order_acquire));
+    constexpr float INV_S16 = 1.0f / 32768.0f;
     constexpr size_t CHUNK = 512;
     float tmp[CHUNK];
     size_t offset = 0;
-    while (offset < count)
+
+    while (offset < frameCount)
     {
-        const size_t n = std::min(CHUNK, count - offset);
-        for (size_t i = 0; i < n; ++i)
+        const size_t n = std::min(CHUNK, frameCount - offset);
+        if (numChannels == 1)
         {
-            tmp[i] = static_cast<float>(samples[offset + i]) * (1.0f / 32768.0f);
+            for (size_t i = 0; i < n; ++i)
+            {
+                tmp[i] = static_cast<float>(samples[offset + i]) * INV_S16;
+            }
         }
+        else if (chMode == AudioInputChannel::Input1Left)
+        {
+            // Isolate Input 1 (Left channel, index 0) cleanly with zero Input 2 bleed/attenuation
+            for (size_t i = 0; i < n; ++i)
+            {
+                tmp[i] = static_cast<float>(samples[(offset + i) * numChannels]) * INV_S16;
+            }
+        }
+        else if (chMode == AudioInputChannel::Input2Right)
+        {
+            for (size_t i = 0; i < n; ++i)
+            {
+                tmp[i] = static_cast<float>(samples[(offset + i) * numChannels + 1]) * INV_S16;
+            }
+        }
+        else
+        {
+            for (size_t i = 0; i < n; ++i)
+            {
+                const float l = static_cast<float>(samples[(offset + i) * numChannels]);
+                const float r = static_cast<float>(samples[(offset + i) * numChannels + 1]);
+                tmp[i] = 0.5f * (l + r) * INV_S16;
+            }
+        }
+
         ProcessSamples(tmp, n);
         offset += n;
     }
@@ -727,9 +798,8 @@ bool AudioAnalyzer::SelectDeviceByName(const std::string& nameOrSubstring)
         std::lock_guard<std::mutex> lock(stateMutex);
         for (size_t i = 0; i < devices.size(); ++i)
         {
-            if (devices[i].name == nameOrSubstring ||
-                devices[i].name.find(nameOrSubstring) != std::string::npos ||
-                devices[i].description.find(nameOrSubstring) != std::string::npos)
+            if (ContainsCaseInsensitive(devices[i].name, nameOrSubstring) ||
+                ContainsCaseInsensitive(devices[i].description, nameOrSubstring))
             {
                 foundIdx = static_cast<int>(i);
                 break;
@@ -741,6 +811,36 @@ bool AudioAnalyzer::SelectDeviceByName(const std::string& nameOrSubstring)
         return false;
     }
     return SelectDevice(foundIdx);
+}
+
+void AudioAnalyzer::SetInputChannel(AudioInputChannel ch)
+{
+    inputChannel.store(static_cast<int>(ch), std::memory_order_release);
+}
+
+AudioInputChannel AudioAnalyzer::GetInputChannel() const
+{
+    return static_cast<AudioInputChannel>(inputChannel.load(std::memory_order_acquire));
+}
+
+AudioInputChannel AudioAnalyzer::CycleInputChannel()
+{
+    const int next = (inputChannel.load(std::memory_order_acquire) + 1) % 3;
+    inputChannel.store(next, std::memory_order_release);
+    const auto ch = static_cast<AudioInputChannel>(next);
+    Log::I("AudioAnalyzer: input channel set to %s\n", GetInputChannelName(ch));
+    return ch;
+}
+
+const char* AudioAnalyzer::GetInputChannelName(AudioInputChannel ch)
+{
+    switch (ch)
+    {
+    case AudioInputChannel::Input1Left:  return "In1(L)";
+    case AudioInputChannel::Input2Right: return "In2(R)";
+    case AudioInputChannel::MixLR:       return "Mix(L+R)";
+    }
+    return "In1(L)";
 }
 
 bool AudioAnalyzer::CycleDevice()
