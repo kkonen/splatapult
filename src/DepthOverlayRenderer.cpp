@@ -143,23 +143,32 @@ void DepthOverlayRenderer::ClearFrame()
     lastUploadedFrameId = 0;
 }
 
+void DepthOverlayRenderer::SetMode(DepthOverlayMode modeIn)
+{
+    if (modeIn != DepthOverlayMode::Off)
+    {
+        lastNonOffMode = modeIn;
+    }
+    mode = modeIn;
+}
+
 DepthOverlayMode DepthOverlayRenderer::CycleMode()
 {
     int next = (static_cast<int>(mode) + 1) % 4;
-    mode = static_cast<DepthOverlayMode>(next);
+    SetMode(static_cast<DepthOverlayMode>(next));
     return mode;
 }
 
 void DepthOverlayRenderer::SetPointCloudVisible(bool visible)
 {
-    const bool hudVisible = (mode == DepthOverlayMode::Hud2D || mode == DepthOverlayMode::Both);
+    const bool hudVisible = IsHud2DVisible();
     if (visible)
     {
-        mode = hudVisible ? DepthOverlayMode::Both : DepthOverlayMode::PointCloud3D;
+        SetMode(hudVisible ? DepthOverlayMode::Both : DepthOverlayMode::PointCloud3D);
     }
     else
     {
-        mode = hudVisible ? DepthOverlayMode::Hud2D : DepthOverlayMode::Off;
+        SetMode(hudVisible ? DepthOverlayMode::Hud2D : DepthOverlayMode::Off);
     }
 }
 
@@ -173,6 +182,43 @@ bool DepthOverlayRenderer::TogglePointCloud()
     const bool next = !IsPointCloudVisible();
     SetPointCloudVisible(next);
     return next;
+}
+
+void DepthOverlayRenderer::SetHud2DVisible(bool visible)
+{
+    const bool pcVisible = IsPointCloudVisible();
+    if (visible)
+    {
+        SetMode(pcVisible ? DepthOverlayMode::Both : DepthOverlayMode::Hud2D);
+    }
+    else
+    {
+        SetMode(pcVisible ? DepthOverlayMode::PointCloud3D : DepthOverlayMode::Off);
+    }
+}
+
+bool DepthOverlayRenderer::IsHud2DVisible() const
+{
+    return mode == DepthOverlayMode::Hud2D || mode == DepthOverlayMode::Both;
+}
+
+bool DepthOverlayRenderer::ToggleHud2D()
+{
+    const bool next = !IsHud2DVisible();
+    SetHud2DVisible(next);
+    return next;
+}
+
+bool DepthOverlayRenderer::ToggleAllDepthVisuals()
+{
+    if (mode != DepthOverlayMode::Off)
+    {
+        lastNonOffMode = mode;
+        mode = DepthOverlayMode::Off;
+        return false; // depth visuals now hidden
+    }
+    mode = lastNonOffMode;
+    return true; // depth visuals restored
 }
 
 const char* DepthOverlayRenderer::GetModeName(DepthOverlayMode m)

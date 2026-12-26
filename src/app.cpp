@@ -278,6 +278,7 @@ Desktop Controls\n\
 * F7 - toggle 2D depth HUD between corner PiP and translucent full-screen alignment overlay\n\
 * F8 - toggle 3D Xtion camera frustum & origin axes calibration gizmo\n\
 * F9 - toggle live depth-based 3D pose detection on/off (horizontal Xtion camera / mockup)\n\
+* F10 - toggle depth image/cloud off (pose-only view while depth tracking keeps running)\n\
 * v - toggle 3D pose skeleton visibility\n\
 * z - toggle 3D pose skeleton depth test (occluded vs always visible)\n\
 * F2 - toggle Xtion/Pose calibration HUD readout\n\
@@ -960,6 +961,34 @@ bool App::Init()
                 poseRenderer->LoadTestSkeleton();
                 poseRenderer->SetEnabled(false);
                 Log::I("Depth pose detection: OFF\n");
+            }
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_F10, [this](bool down, uint16_t mod)
+    {
+        if (down && depthOverlayRenderer)
+        {
+            const bool depthVisible = depthOverlayRenderer->ToggleAllDepthVisuals();
+            if (!depthVisible && poseRenderer)
+            {
+                // Entering Pose-Only mode: hide depth visuals while keeping pose visible
+                // (and auto-enable live depth pose detection if a depth camera/mockup is active).
+                poseRenderer->SetEnabled(true);
+                if (!opt.depthPoseDetection && xtionCamera && xtionCamera->isConnected() && depthPoseDetector)
+                {
+                    opt.depthPoseDetection = true;
+                    depthPoseDetector->Reset();
+                    lastPoseDepthFrameId = 0;
+                    depthPoseDetected = false;
+                    poseRenderer->ClearSkeleton();
+                }
+                Log::I("Depth visuals: OFF (Pose-only mode active)\n");
+            }
+            else
+            {
+                Log::I("Depth visuals: ON (%s)\n", DepthOverlayRenderer::GetModeName(depthOverlayRenderer->GetMode()));
             }
             UpdateXtionHudText();
         }

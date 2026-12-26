@@ -42,12 +42,18 @@ public:
     void SetModelTransform(const glm::mat4& modelTransformIn) { modelTransform = modelTransformIn; }
     const glm::mat4& GetModelTransform() const { return modelTransform; }
 
-    void SetMode(DepthOverlayMode modeIn) { mode = modeIn; }
+    void SetMode(DepthOverlayMode modeIn);
     DepthOverlayMode GetMode() const { return mode; }
     DepthOverlayMode CycleMode();
     void SetPointCloudVisible(bool visible);
     bool IsPointCloudVisible() const;
     bool TogglePointCloud();
+    void SetHud2DVisible(bool visible);
+    bool IsHud2DVisible() const;
+    bool ToggleHud2D();
+    // Hides all depth visuals (3D point cloud + 2D depth image) or restores the previous mode
+    // while keeping the underlying Xtion depth stream running for pose detection.
+    bool ToggleAllDepthVisuals();
     static const char* GetModeName(DepthOverlayMode m);
     bool HasValidFrame() const { return hasValidFrame; }
 
@@ -88,6 +94,7 @@ private:
     glm::mat4 modelTransform;
 
     DepthOverlayMode mode = DepthOverlayMode::Off;
+    DepthOverlayMode lastNonOffMode = DepthOverlayMode::Both;
     glm::vec2 depthRangeM = glm::vec2(0.4f, 4.5f);
     float pointSize = 3.0f;
     glm::vec4 pointTint = glm::vec4(0.15f, 0.95f, 1.0f, 0.15f);

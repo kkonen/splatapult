@@ -84,6 +84,7 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 | `F7` | Toggle 2D depth HUD between Corner PiP and Translucent Full-Screen Alignment Overlay |
 | `F8` | Toggle 3D Xtion camera frustum & origin axes gizmo |
 | `F9` | Toggle built-in depth-based 3D pose detection on/off (horizontal Xtion camera or `F4` mockup stream) |
+| `F10` | Toggle depth visuals off (pose-only mode: hides 2D depth image + 3D point cloud while keeping live pose detection running) |
 | `v` | Toggle 3D pose skeleton visibility (`Off` by default on startup) |
 | `z` | Toggle 3D pose skeleton `GL_DEPTH_TEST` (`Occluded` vs. `XRay` always visible) |
 | `F2` | Toggle on-screen Xtion/Pose calibration HUD readout (`Off` by default on startup) |
