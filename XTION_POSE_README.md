@@ -24,8 +24,14 @@ This document summarizes the ASUS Xtion Pro depth-camera overlay, 3D pose skelet
   - Includes a hardcoded 15-joint NiTE2-compatible stick figure at `1.75 m` (`LoadTestSkeleton()`) for immediate alignment checks.
   - **Safe no-op:** Defaults to **off** on startup (`enabled = false`) for clean `.ply`-only viewing; toggleable via `v`. If the joint list is empty, rendering safely no-ops.
 
-- **`XtionTransformConfig`** (`src/XtionTransformConfig.h`)
-  - Shared calibration struct (`translation`, `rotationDeg` pitch/yaw/roll, `scale`) producing `T_splat_from_cam` (`ToMatrix()`) synchronized to both `DepthOverlayRenderer` and `PoseRenderer`.
+- **`XtionTransformConfig`** (`src/XtionTransformConfig.h`, `src/XtionTransformConfig.cpp`)
+  - Shared calibration struct (`translation`, `rotationDeg` pitch/yaw/roll, `scale`) producing `T_splat_from_cam` (`ToMatrix()`) synchronized to both `DepthOverlayRenderer` and `PoseRenderer`, with JSON save/load persistence (`<scene>_xtion_calib.json`).
+
+- **`DepthPoseDetector`** (`src/DepthPoseDetector.h`, `src/DepthPoseDetector.cpp`)
+  - Built-in zero-dependency 3D pose estimator operating directly on `640×480` 16-bit depth frames from a horizontally mounted ASUS Xtion Pro or the `F4` mockup depth stream (~0.5 ms/frame), outputting 15 camera-space millimeter joints to `PoseRenderer`.
+
+- **`AudioAnalyzer`** (`src/AudioAnalyzer.h`, `src/AudioAnalyzer.cpp`)
+  - Native PulseAudio capture supporting multi-channel audio interfaces (auto-preferring Roland DUO-CAPTURE EX with Input 1 / Left channel isolation), Windows/WSLg `RDPSource`, Linux `.monitor` loopback, and a built-in `Demo Beat (120 BPM)` test generator, feeding GPU splat modulation (`3-View Beat Blend`, `3-View + Neon`, `Global Pulse`, `Per-Gaussian`).
 
 ---
 
@@ -87,7 +93,7 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 | `F10` | Toggle depth visuals off (pose-only mode: hides 2D depth image + 3D point cloud while keeping live pose detection running) |
 | `v` | Toggle 3D pose skeleton visibility (`Off` by default on startup) |
 | `z` | Toggle 3D pose skeleton `GL_DEPTH_TEST` (`Occluded` vs. `XRay` always visible) |
-| `F2` | Toggle on-screen Xtion/Pose calibration HUD readout (`Off` by default on startup) |
+| `F2` | Toggle on-screen Xtion/Pose/Audio HUD readout + hotkey cheat sheet (`Off` by default on startup) |
 | `j` / `l` | Translate `modelTransform` `-X` / `+X` (`±0.05 m`; hold `Shift` for `±0.01 m`) |
 | `u` / `m` | Translate `modelTransform` `+Y` / `-Y` (`±0.05 m`; hold `Shift` for `±0.01 m`) |
 | `i` / `k` | Translate `modelTransform` `-Z` / `+Z` (`±0.05 m`; hold `Shift` for `±0.01 m`) |
@@ -100,7 +106,8 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 | `x` | Print current `XtionTransformConfig` values and 4×4 `T_splat_from_cam` matrix to stdout |
 | `r` | Cycle audio-reactive splat mode: `Off` → `3-View Beat Blend` → `3-View + Neon` → `Global Pulse` → `Per-Gaussian` (`Off` by default) |
 | `[` / `]` | Decrease / increase audio modulation sensitivity `uAudioIntensity` (`±0.20`/`±0.25`; hold `Shift` for `±0.05`) |
-| `\` | Cycle audio capture device (`RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]`) |
+| `\` | Cycle audio capture device (Roland DUO-CAPTURE / `RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]`) |
+| `'` | Cycle audio input channel: `In1(L)` (Input 1 / Left, default) → `In2(R)` → `Mix(L+R)` |
 
 ---
 
@@ -117,4 +124,4 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 ## Summary of Files
 
 - **Added:** `src/XtionCamera.h`, `src/XtionCamera.cpp`, `src/XtionTransformConfig.h`, `src/XtionTransformConfig.cpp`, `src/DepthOverlayRenderer.h`, `src/DepthOverlayRenderer.cpp`, `src/DepthPoseDetector.h`, `src/DepthPoseDetector.cpp`, `src/PoseRenderer.h`, `src/PoseRenderer.cpp`, `src/AudioAnalyzer.h`, `src/AudioAnalyzer.cpp`, `shader/depth_points_vert.glsl`, `shader/depth_points_frag.glsl`, `shader/depth_hud_vert.glsl`, `shader/depth_hud_frag.glsl`, `shader/pose_vert.glsl`, `shader/pose_frag.glsl`, `XTION_POSE_README.md`.
-- **Modified:** `CMakeLists.txt`, `src/app.h`, `src/app.cpp`, `src/splatrenderer.h`, `src/splatrenderer.cpp`, `shader/splat_vert.glsl`, `README.md`.
+- **Modified:** `CMakeLists.txt`, `src/app.h`, `src/app.cpp`, `src/sdl_main.cpp`, `src/core/inputbuddy.cpp`, `src/splatrenderer.h`, `src/splatrenderer.cpp`, `shader/splat_vert.glsl`, `shader/splat_frag.glsl`, `README.md`.

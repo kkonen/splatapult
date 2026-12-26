@@ -5,9 +5,9 @@
 A real-time **3D Gaussian Splatting** viewer forked from [hyperlogic/splatapult](https://github.com/hyperlogic/splatapult), extended on **Linux / Windows 11 + WSL2** with:
 
 - **Real-Time Audio-Reactive GPU Modulation** (`AudioAnalyzer` + vertex-shader covariance & 3D micro-displacement modulation — zero `.ply` CPU re-uploads):
-  - **`3-View Beat Blend`** using a rolling **5-second adaptive audio window** that detects fitting transients, estimates tempo (~BPM), blends **Normal + Global Bloom + Per-Gaussian** simultaneously, and escalates intensity across beats while keeping the scene recognizable.
-  - Standalone **`Global Pulse`** (bloomy scene-wide beat swell) and **`Per-Gaussian`** (deterministic per-splat bass/mid/high/transient dancing & breathing) modes.
-  - Native PulseAudio capture supporting microphone input, Linux loopback monitor, and a built-in **`Demo Beat (120 BPM)`** test signal.
+  - **`3-View Beat Blend`** & **`3-View + Neon`** using a rolling **5-second adaptive audio window** that detects fitting transients, estimates tempo (~BPM), blends **Normal + Global Bloom + Per-Gaussian** simultaneously (with subtle purple/crimson-red/obsidian-black accents in `3-View + Neon`), and escalates intensity across beats while keeping the scene recognizable.
+  - Standalone **`Global Pulse`** (bloomy scene-wide beat swell) and **`Per-Gaussian`** (deterministic per-splat bass/mid/high/transient dancing & breathing) modes, with smooth depth-mask-free feathered Gaussian blending.
+  - Native PulseAudio capture supporting multi-channel USB audio interfaces (auto-preferring **Roland DUO-CAPTURE EX** on **Input 1 / Left**), Windows/WSLg mic/loopback, Linux `.monitor` loopback, and a built-in **`Demo Beat (120 BPM)`** test signal.
 - **ASUS Xtion Pro (OpenNI2) Depth Overlay** (`XtionCamera` + `DepthOverlayRenderer`):
   - Background-threaded `640×480` 16-bit depth capture (`GL_R16UI` GPU texture).
   - Switchable **`3D Point Cloud`** (GPU back-projected into splat space), **`2D HUD Overlay`** (corner PiP), or **`Both`**.
@@ -192,7 +192,7 @@ If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly i
 | `n` / `p` | Jump to next / previous camera (if `cameras.json` present) |
 | `f` / `y` / `h` | Toggle floor carpet / camera frustums / camera path |
 | `F1` | Toggle FPS counter |
-| `F2` | Toggle Xtion / Pose / Audio HUD readout (off by default) |
+| `F2` | Toggle on-screen Xtion / Pose / Audio HUD readout + hotkey cheat sheet (off by default) |
 | `Esc` | Quit |
 
 ### Audio-Reactive Splat Modulation
