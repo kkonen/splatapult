@@ -78,7 +78,11 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 | Hotkey | Action |
 |---|---|
 | `o` | Cycle depth overlay mode: `Off` → `3D Point Cloud` → `2D HUD Overlay` → `Both` |
-| `F3` | Directly toggle Xtion 3D depth point cloud visibility on/off (when camera is connected) |
+| `F3` | Directly toggle Xtion 3D depth point cloud visibility on/off (when camera/mockup is active) |
+| `F4` | Toggle 30 FPS mockup depth stream (`640×480` animated room + humanoid matching the test skeleton) |
+| `F5` / `F6` | Save / reload Xtion calibration to `<scene>_xtion_calib.json` (auto-loaded on startup) |
+| `F7` | Toggle 2D depth HUD between Corner PiP and Translucent Full-Screen Alignment Overlay |
+| `F8` | Toggle 3D Xtion camera frustum & origin axes gizmo |
 | `v` | Toggle 3D pose skeleton visibility (`Off` by default on startup) |
 | `z` | Toggle 3D pose skeleton `GL_DEPTH_TEST` (`Occluded` vs. `XRay` always visible) |
 | `F2` | Toggle on-screen Xtion/Pose calibration HUD readout (`Off` by default on startup) |
@@ -110,5 +114,5 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 
 ## Summary of Files
 
-- **Added:** `src/XtionCamera.h`, `src/XtionCamera.cpp`, `src/DepthOverlayRenderer.h`, `src/DepthOverlayRenderer.cpp`, `src/PoseRenderer.h`, `src/PoseRenderer.cpp`, `src/XtionTransformConfig.h`, `src/AudioAnalyzer.h`, `src/AudioAnalyzer.cpp`, `shader/depth_points_vert.glsl`, `shader/depth_points_frag.glsl`, `shader/depth_hud_vert.glsl`, `shader/depth_hud_frag.glsl`, `shader/pose_vert.glsl`, `shader/pose_frag.glsl`, `XTION_POSE_README.md`.
+- **Added:** `src/XtionCamera.h`, `src/XtionCamera.cpp`, `src/XtionTransformConfig.h`, `src/XtionTransformConfig.cpp`, `src/DepthOverlayRenderer.h`, `src/DepthOverlayRenderer.cpp`, `src/PoseRenderer.h`, `src/PoseRenderer.cpp`, `src/AudioAnalyzer.h`, `src/AudioAnalyzer.cpp`, `shader/depth_points_vert.glsl`, `shader/depth_points_frag.glsl`, `shader/depth_hud_vert.glsl`, `shader/depth_hud_frag.glsl`, `shader/pose_vert.glsl`, `shader/pose_frag.glsl`, `XTION_POSE_README.md`.
 - **Modified:** `CMakeLists.txt`, `src/app.h`, `src/app.cpp`, `src/splatrenderer.h`, `src/splatrenderer.cpp`, `shader/splat_vert.glsl`, `README.md`.

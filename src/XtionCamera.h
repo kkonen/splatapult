@@ -42,8 +42,15 @@ public:
     // Stops capture thread, closes stream/device, and shuts down OpenNI2.
     void Shutdown();
 
-    bool isConnected() const { return connected.load(std::memory_order_acquire); }
+    bool isConnected() const { return connected.load(std::memory_order_acquire) || mockupActive.load(std::memory_order_acquire); }
     bool IsConnected() const { return isConnected(); }
+    bool IsHardwareConnected() const { return connected.load(std::memory_order_acquire); }
+
+    // Mockup depth stream (30 FPS 640x480 synthetic 16-bit depth image with animated room + figure)
+    // Allows testing 3D point cloud, 2D HUD, and splat alignment without physical hardware.
+    void SetMockupEnabled(bool enabled);
+    bool ToggleMockup();
+    bool IsMockupActive() const { return mockupActive.load(std::memory_order_acquire); }
 
     // Non-blocking, thread-safe retrieval of the latest depth frame.
     // Returns true if a valid frame has been captured and copied into outFrame.
@@ -60,6 +67,8 @@ private:
     std::unique_ptr<Impl> impl;
 
     void CaptureLoop();
+    void MockupLoop();
+    void StopMockupThread();
 
     mutable std::mutex frameMutex;
     DepthFrame latestFrame;
@@ -67,5 +76,9 @@ private:
 
     std::atomic<bool> running{false};
     std::atomic<bool> connected{false};
+    std::atomic<bool> mockupRunning{false};
+    std::atomic<bool> mockupActive{false};
+    std::atomic<uint64_t> frameCounter{0};
     std::thread captureThread;
+    std::thread mockupThread;
 };

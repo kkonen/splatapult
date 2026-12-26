@@ -33,6 +33,7 @@ public:
 
     // Direct upload entry point for 16-bit millimeter depth buffers.
     void UpdateDepthFrame(const uint16_t* depthMm, int width, int height, uint64_t frameId);
+    void ClearFrame();
 
     void SetIntrinsics(const XtionCamera::DepthIntrinsics& intrinsicsIn) { intrinsics = intrinsicsIn; }
     const XtionCamera::DepthIntrinsics& GetIntrinsics() const { return intrinsics; }
@@ -57,6 +58,8 @@ public:
     void SetPointAlpha(float alpha) { pointAlpha = alpha; }
     void SetHudAlpha(float alpha) { hudAlpha = alpha; }
     void SetHudFullscreen(bool fullscreen) { hudFullscreen = fullscreen; }
+    bool IsHudFullscreen() const { return hudFullscreen; }
+    bool ToggleHudFullscreen() { hudFullscreen = !hudFullscreen; return hudFullscreen; }
 
     // Renders active overlay modes (3D point cloud and/or 2D HUD).
     // cameraMat is camera-to-world (view = inverse(cameraMat)), matching SplatRenderer.

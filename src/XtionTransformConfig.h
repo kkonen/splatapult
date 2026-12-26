@@ -4,6 +4,7 @@
 #include <cmath>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <string>
 
 // Shared calibration transform (T_splat_from_cam) used by both
 // DepthOverlayRenderer and PoseRenderer so 3D depth points and
@@ -77,4 +78,8 @@ struct XtionTransformConfig
 
         rotationDeg = glm::vec3(glm::degrees(pitch), glm::degrees(yaw), glm::degrees(roll));
     }
+
+    // Persistence helpers (<scene>_xtion_calib.json)
+    bool SaveJson(const std::string& filename) const;
+    bool LoadJson(const std::string& filename);
 };

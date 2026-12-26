@@ -1,5 +1,7 @@
 #include "XtionCamera.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <exception>
@@ -215,8 +217,62 @@ bool XtionCamera::Init(int desiredWidth, int desiredHeight, int desiredFps)
 #endif
 }
 
+void XtionCamera::StopMockupThread()
+{
+    mockupRunning.store(false, std::memory_order_release);
+    if (mockupThread.joinable())
+    {
+        mockupThread.join();
+    }
+    mockupActive.store(false, std::memory_order_release);
+}
+
+void XtionCamera::SetMockupEnabled(bool enabled)
+{
+    if (enabled)
+    {
+        if (mockupActive.load(std::memory_order_acquire))
+        {
+            return;
+        }
+        StopMockupThread();
+        // Reset intrinsics to typical 640x480 Xtion Pro depth intrinsics if no hardware set them
+        if (!connected.load(std::memory_order_acquire))
+        {
+            std::lock_guard<std::mutex> lock(frameMutex);
+            intrinsics = DepthIntrinsics{};
+        }
+        mockupActive.store(true, std::memory_order_release);
+        mockupRunning.store(true, std::memory_order_release);
+        mockupThread = std::thread(&XtionCamera::MockupLoop, this);
+        Log::I("XtionCamera: Mockup depth stream ENABLED (640x480 @ 30fps)\n");
+    }
+    else
+    {
+        if (!mockupActive.load(std::memory_order_acquire) && !mockupThread.joinable())
+        {
+            return;
+        }
+        StopMockupThread();
+        if (!connected.load(std::memory_order_acquire))
+        {
+            std::lock_guard<std::mutex> lock(frameMutex);
+            latestFrame = DepthFrame{};
+        }
+        Log::I("XtionCamera: Mockup depth stream DISABLED\n");
+    }
+}
+
+bool XtionCamera::ToggleMockup()
+{
+    const bool next = !IsMockupActive();
+    SetMockupEnabled(next);
+    return next;
+}
+
 void XtionCamera::Shutdown()
 {
+    StopMockupThread();
     running.store(false, std::memory_order_release);
     if (captureThread.joinable())
     {
@@ -260,7 +316,6 @@ void XtionCamera::CaptureLoop()
     openni::VideoStream* streams[] = { &impl->depthStream };
     openni::VideoFrameRef frameRef;
     std::vector<uint16_t> stagingBuffer;
-    uint64_t nextFrameId = 0;
 
     while (running.load(std::memory_order_acquire))
     {
@@ -325,7 +380,8 @@ void XtionCamera::CaptureLoop()
         const uint64_t timestampUs = frameRef.getTimestamp();
         frameRef.release();
 
-        ++nextFrameId;
+        const uint64_t nextFrameId = frameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (!mockupActive.load(std::memory_order_acquire))
         {
             std::lock_guard<std::mutex> lock(frameMutex);
             latestFrame.data.swap(stagingBuffer);
@@ -336,6 +392,180 @@ void XtionCamera::CaptureLoop()
         }
     }
 #endif
+}
+
+void XtionCamera::MockupLoop()
+{
+    constexpr int W = 640;
+    constexpr int H = 480;
+    const DepthIntrinsics intr = getIntrinsics();
+    const float invFx = 1.0f / std::max(intr.fx, 1.0f);
+    const float invFy = 1.0f / std::max(intr.fy, 1.0f);
+
+    std::vector<uint16_t> buf(static_cast<size_t>(W) * static_cast<size_t>(H), 0);
+    auto tStart = std::chrono::steady_clock::now();
+
+    // Helper: ray-sphere intersection along ray dir (dx, dy, 1.0), returns depth z in meters or large value
+    auto hitSphere = [](float rx, float ry, float cx, float cy, float cz, float radius) -> float
+    {
+        // Ray P(z) = (rx*z, ry*z, z). Solve |P(z) - C|^2 = r^2
+        const float a = rx * rx + ry * ry + 1.0f;
+        const float b = -2.0f * (rx * cx + ry * cy + cz);
+        const float c = cx * cx + cy * cy + cz * cz - radius * radius;
+        const float disc = b * b - 4.0f * a * c;
+        if (disc < 0.0f) return 1e6f;
+        const float z = (-b - std::sqrt(disc)) / (2.0f * a);
+        return (z > 0.35f) ? z : 1e6f;
+    };
+
+    // Helper: ray-capsule intersection in camera space (meters) for limbs/torso
+    auto hitCapsule = [](float rx, float ry,
+                         float ax, float ay, float az,
+                         float bx, float by, float bz,
+                         float radius) -> float
+    {
+        // Approximate capsule with 5 evenly spaced spheres along segment (fast & smooth at 640x480)
+        float bestZ = 1e6f;
+        for (int i = 0; i <= 4; ++i)
+        {
+            const float t = static_cast<float>(i) * 0.25f;
+            const float cx = ax + (bx - ax) * t;
+            const float cy = ay + (by - ay) * t;
+            const float cz = az + (bz - az) * t;
+            const float a = rx * rx + ry * ry + 1.0f;
+            const float b = -2.0f * (rx * cx + ry * cy + cz);
+            const float c = cx * cx + cy * cy + cz * cz - radius * radius;
+            const float disc = b * b - 4.0f * a * c;
+            if (disc >= 0.0f)
+            {
+                const float z = (-b - std::sqrt(disc)) / (2.0f * a);
+                if (z > 0.35f && z < bestZ) bestZ = z;
+            }
+        }
+        return bestZ;
+    };
+
+    while (mockupRunning.load(std::memory_order_acquire))
+    {
+        auto frameBegin = std::chrono::steady_clock::now();
+        const float tSec = std::chrono::duration<float>(frameBegin - tStart).count();
+
+        // Subtle realistic sway + waving right hand matching PoseRenderer's 1.75m test skeleton
+        const float swayX = 0.06f * std::sin(tSec * 1.4f);
+        const float waveDx = 0.09f * std::sin(tSec * 4.0f);
+        const float waveDy = 0.04f * std::cos(tSec * 4.0f);
+
+        // Floor plane at y = +0.86 m (camera +Y is down), back wall at z = 3.45 m
+        constexpr float FLOOR_Y = 0.86f;
+        constexpr float WALL_Z = 3.45f;
+
+        for (int v = 0; v < H; ++v)
+        {
+            const float ry = (static_cast<float>(v) - intr.cy) * invFy;
+            uint16_t* row = buf.data() + static_cast<size_t>(v) * W;
+
+            for (int u = 0; u < W; ++u)
+            {
+                // Realistic 6-pixel invalid depth border (like real Xtion IR/depth disparity margin)
+                if (u < 6 || u >= W - 6 || v < 4 || v >= H - 4)
+                {
+                    row[u] = 0;
+                    continue;
+                }
+
+                const float rx = (static_cast<float>(u) - intr.cx) * invFx;
+
+                // 1. Back wall + two side architectural calibration columns for easy alignment
+                float zBest = WALL_Z;
+                const float xAtWall = rx * WALL_Z;
+                if (std::fabs(xAtWall) > 1.25f && std::fabs(xAtWall) < 1.65f)
+                {
+                    zBest = 2.85f; // protruding left/right calibration pillars
+                }
+
+                // 2. Floor plane (y = FLOOR_Y -> z = FLOOR_Y / ry when ry > 0)
+                if (ry > 0.05f)
+                {
+                    const float zFloor = FLOOR_Y / ry;
+                    if (zFloor > 0.55f && zFloor < zBest)
+                    {
+                        zBest = zFloor;
+                    }
+                }
+
+                // 3. Calibration reference box on the left floor (x = -0.78m, z = 2.15m)
+                {
+                    const float zBox = hitSphere(rx, ry, -0.78f, 0.56f, 2.15f, 0.28f);
+                    if (zBox < zBest) zBest = zBox;
+                }
+
+                // 4. Animated 3D humanoid at z = 1.75m (aligned with PoseRenderer's test skeleton!)
+                // Bounding screen check to keep 30 FPS fast on any CPU
+                if (rx > -0.45f && rx < 0.48f && ry > -0.60f && ry < 0.56f)
+                {
+                    const float zHead = hitSphere(rx, ry, swayX, -0.72f, 1.75f, 0.13f);
+                    if (zHead < zBest) zBest = zHead;
+
+                    const float zTorso = hitCapsule(rx, ry,
+                                                    swayX, -0.52f, 1.75f,
+                                                    swayX,  0.04f, 1.75f, 0.17f);
+                    if (zTorso < zBest) zBest = zTorso;
+
+                    // Left arm
+                    const float zLArm = hitCapsule(rx, ry,
+                                                   swayX - 0.20f, -0.48f, 1.75f,
+                                                   swayX - 0.40f, -0.05f, 1.61f, 0.065f);
+                    if (zLArm < zBest) zBest = zLArm;
+
+                    // Right arm (upper + waving forearm)
+                    const float zRUpper = hitCapsule(rx, ry,
+                                                     swayX + 0.20f, -0.48f, 1.75f,
+                                                     swayX + 0.33f, -0.31f, 1.68f, 0.065f);
+                    if (zRUpper < zBest) zBest = zRUpper;
+
+                    const float zRFore = hitCapsule(rx, ry,
+                                                    swayX + 0.33f, -0.31f, 1.68f,
+                                                    swayX + 0.43f + waveDx, -0.54f + waveDy, 1.58f, 0.06f);
+                    if (zRFore < zBest) zBest = zRFore;
+
+                    // Legs
+                    const float zLLeg = hitCapsule(rx, ry,
+                                                   swayX - 0.12f, 0.04f, 1.75f,
+                                                   swayX - 0.15f, 0.84f, 1.78f, 0.08f);
+                    if (zLLeg < zBest) zBest = zLLeg;
+
+                    const float zRLeg = hitCapsule(rx, ry,
+                                                   swayX + 0.12f, 0.04f, 1.75f,
+                                                   swayX + 0.15f, 0.84f, 1.78f, 0.08f);
+                    if (zRLeg < zBest) zBest = zRLeg;
+                }
+
+                const float mm = std::clamp(zBest * 1000.0f, 400.0f, 6000.0f);
+                row[u] = static_cast<uint16_t>(mm);
+            }
+        }
+
+        const uint64_t nextFrameId = frameCounter.fetch_add(1, std::memory_order_relaxed) + 1;
+        const uint64_t timestampUs = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(frameBegin - tStart).count());
+
+        {
+            std::lock_guard<std::mutex> lock(frameMutex);
+            latestFrame.data = buf;
+            latestFrame.width = W;
+            latestFrame.height = H;
+            latestFrame.frameId = nextFrameId;
+            latestFrame.timestampUs = timestampUs;
+        }
+
+        // Pace to ~30 FPS (~33 ms)
+        auto elapsed = std::chrono::steady_clock::now() - frameBegin;
+        auto target = std::chrono::milliseconds(33);
+        if (elapsed < target)
+        {
+            std::this_thread::sleep_for(target - elapsed);
+        }
+    }
 }
 
 bool XtionCamera::getLatestDepthFrame(DepthFrame& outFrame) const

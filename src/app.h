@@ -80,6 +80,7 @@ public:
         bool debugLogging = false;
         bool drawFps = true;
         bool drawXtionHud = false;
+        bool drawXtionFrustum = false;
         bool drawCameraFrustums = false;
         bool drawCameraPath = false;
         bool importFullSH = true;
@@ -110,6 +111,10 @@ protected:
     std::shared_ptr<PoseRenderer> poseRenderer;
     std::shared_ptr<AudioAnalyzer> audioAnalyzer;
     XtionTransformConfig xtionTransformConfig;
+    std::string xtionCalibFilename;
+    bool xtionCalibSaved = false;
+
+    void DrawXtionFrustumGizmo();
 
     int audioModMode = 0; // 0 = Off, 1 = TransientMorph, 2 = GlobalPulse, 3 = PerGaussian
     float audioIntensity = 1.8f;

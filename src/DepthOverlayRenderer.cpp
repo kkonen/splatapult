@@ -137,6 +137,12 @@ void DepthOverlayRenderer::UpdateDepthFrame(const uint16_t* depthMm, int width, 
     hasValidFrame = true;
 }
 
+void DepthOverlayRenderer::ClearFrame()
+{
+    hasValidFrame = false;
+    lastUploadedFrameId = 0;
+}
+
 DepthOverlayMode DepthOverlayRenderer::CycleMode()
 {
     int next = (static_cast<int>(mode) + 1) % 4;

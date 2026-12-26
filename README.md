@@ -148,7 +148,16 @@ To pass a USB ASUS Xtion Pro from Windows 11 into WSL2:
 3. Verify inside WSL2 (`lsusb` should show PrimeSense / ASUS Xtion).
 4. Launch Splatapult and press **`o`** to cycle depth overlays (`Off` → `3D Point Cloud` → `2D HUD Overlay` → `Both`).
 
-If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly in `.ply`-only mode.
+If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly in `.ply`-only mode — or press **`F4`** anytime to enable the built-in **30 FPS mockup depth stream** (`640×480` room + animated figure aligned with the test skeleton).
+
+#### Calibrating & Aligning the Depth Image to a Gaussian Splat
+1. Enable your live Xtion Pro (or press **`F4`** for the mockup depth stream) and press **`F2`** to show the calibration HUD + **`F8`** to show the 3D Xtion camera frustum.
+2. Fly the viewer camera (`WASD` + mouse drag) to the physical camera's approximate position in the splat and press **`b`** to snap the Xtion transform to your current camera pose.
+3. Press **`F7`** to toggle the **translucent full-screen 2D depth overlay** (or use `o` / `F3` for 3D point cloud) and refine alignment live:
+   - Translation: `j/l` (X), `u/m` (Y), `i/k` (Z) — hold `Shift` for `1 cm` precision
+   - Rotation: `1/2` (pitch), `3/4` (yaw), `5/6` (roll) — hold `Shift` for `1°` precision
+   - Scale: `-` / `=` — hold `Shift` for `1%` steps
+4. Press **`F5`** to save `<scene>_xtion_calib.json` alongside your `.ply` file (auto-loaded next time you open that scene; press **`F6`** to reload anytime).
 
 ---
 
@@ -191,7 +200,11 @@ If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly i
 | Hotkey | Action |
 |---|---|
 | `o` | Cycle depth overlay: `Off` → `3D Point Cloud` → `2D HUD Overlay` → `Both` |
-| `F3` | Directly toggle Xtion 3D depth point cloud visibility on/off (when camera is connected) |
+| `F3` | Directly toggle Xtion 3D depth point cloud visibility on/off (when camera/mockup is active) |
+| `F4` | Toggle **30 FPS Mockup Xtion Depth Stream** (`640×480` animated room + figure matching the test skeleton) |
+| `F5` / `F6` | **Save** / **Reload** Xtion-to-splat calibration (`<scene>_xtion_calib.json`, auto-loaded on startup) |
+| `F7` | Toggle 2D depth HUD between **Corner PiP** and **Translucent Full-Screen Alignment Overlay** |
+| `F8` | Toggle 3D **Xtion Camera Frustum & Origin Axes** visual calibration gizmo |
 | `v` | Toggle 3D pose skeleton visibility (off by default; shows built-in 15-joint test skeleton until live joints are fed) |
 | `z` | Toggle skeleton `GL_DEPTH_TEST` (`Occluded` vs. `XRay` always visible) |
 | `j / l`, `u / m`, `i / k` | Calibrate `T_splat_from_cam` translation `X`, `Y`, `Z` (`±0.05 m`; hold `Shift` for `±0.01 m`) |

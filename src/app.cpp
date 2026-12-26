@@ -146,6 +146,15 @@ static std::string MakeVrConfigFilename(const std::string& plyFilename)
     return configPath.string();
 }
 
+static std::string MakeXtionCalibFilename(const std::string& plyFilename)
+{
+    std::filesystem::path plyPath(plyFilename);
+    std::filesystem::path directory = plyPath.parent_path();
+    std::string plyNoExt = GetFilenameWithoutExtension(plyFilename) + "_xtion_calib.json";
+    std::filesystem::path configPath = directory / plyNoExt;
+    return configPath.string();
+}
+
 static void Clear(glm::ivec2 windowSize, bool setViewport = true)
 {
     int width = windowSize.x;
@@ -262,7 +271,11 @@ Desktop Controls\n\
 * n - jump to next camera\n\
 * p - jump to previous camera\n\
 * o - cycle Xtion depth overlay (Off / 3D Point Cloud / 2D HUD / Both)\n\
-* F3 - toggle Xtion 3D depth point cloud visibility on/off (when camera connected)\n\
+* F3 - toggle Xtion 3D depth point cloud visibility on/off (when camera/mockup active)\n\
+* F4 - toggle 30 FPS mockup Xtion depth stream & synthetic depth image\n\
+* F5 / F6 - save / reload Xtion-to-splat calibration (<scene>_xtion_calib.json)\n\
+* F7 - toggle 2D depth HUD between corner PiP and translucent full-screen alignment overlay\n\
+* F8 - toggle 3D Xtion camera frustum & origin axes calibration gizmo\n\
 * v - toggle 3D pose skeleton visibility\n\
 * z - toggle 3D pose skeleton depth test (occluded vs always visible)\n\
 * F2 - toggle Xtion/Pose calibration HUD readout\n\
@@ -594,9 +607,20 @@ bool App::Init()
         return false;
     }
 
-    // Align default Xtion calibration to initial FlyCam pose so the test skeleton
-    // and depth cloud appear right in front of the starting view; still freely editable.
-    xtionTransformConfig.AlignToCamera(flyCam->GetCameraMat());
+    // Load saved <scene>_xtion_calib.json if present; otherwise align to initial FlyCam pose.
+    std::string xtionCalibBase = GetFilenameWithoutExtension(plyFilename) + "_xtion_calib.json";
+    std::string foundCalib = FindConfigFile(plyFilename, xtionCalibBase);
+    xtionCalibFilename = foundCalib.empty() ? MakeXtionCalibFilename(plyFilename) : foundCalib;
+    if (!foundCalib.empty() && xtionTransformConfig.LoadJson(foundCalib))
+    {
+        xtionCalibSaved = true;
+        Log::I("Loaded Xtion calibration from \"%s\"\n", foundCalib.c_str());
+    }
+    else
+    {
+        xtionTransformConfig.AlignToCamera(flyCam->GetCameraMat());
+        xtionCalibSaved = false;
+    }
     SyncXtionTransform();
 
     audioAnalyzer = std::make_shared<AudioAnalyzer>();
@@ -804,7 +828,7 @@ bool App::Init()
             if (!xtionCamera || !xtionCamera->isConnected())
             {
                 depthOverlayRenderer->SetPointCloudVisible(false);
-                Log::I("Xtion 3D point cloud: no camera connected\n");
+                Log::I("Xtion 3D point cloud: no camera connected (press F4 for mockup stream)\n");
             }
             else
             {
@@ -815,17 +839,105 @@ bool App::Init()
         }
     });
 
+    inputBuddy->OnKey(SDLK_F4, [this](bool down, uint16_t mod)
+    {
+        if (down && xtionCamera && depthOverlayRenderer)
+        {
+            const bool active = xtionCamera->ToggleMockup();
+            if (active)
+            {
+                // Auto-enable 3D point cloud + 2D HUD PiP so the mockup depth image is immediately visible
+                if (depthOverlayRenderer->GetMode() == DepthOverlayMode::Off)
+                {
+                    depthOverlayRenderer->SetMode(DepthOverlayMode::Both);
+                }
+            }
+            else if (!xtionCamera->IsHardwareConnected())
+            {
+                depthOverlayRenderer->ClearFrame();
+                depthOverlayRenderer->SetMode(DepthOverlayMode::Off);
+            }
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_F5, [this](bool down, uint16_t mod)
+    {
+        if (down && !xtionCalibFilename.empty())
+        {
+            if (xtionTransformConfig.SaveJson(xtionCalibFilename))
+            {
+                xtionCalibSaved = true;
+                Log::I("Saved Xtion calibration to \"%s\"\n", xtionCalibFilename.c_str());
+            }
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_F6, [this](bool down, uint16_t mod)
+    {
+        if (down && !xtionCalibFilename.empty())
+        {
+            if (xtionTransformConfig.LoadJson(xtionCalibFilename))
+            {
+                xtionCalibSaved = true;
+                SyncXtionTransform();
+                Log::I("Reloaded Xtion calibration from \"%s\"\n", xtionCalibFilename.c_str());
+            }
+            else
+            {
+                Log::W("No saved Xtion calibration found at \"%s\"\n", xtionCalibFilename.c_str());
+            }
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_F7, [this](bool down, uint16_t mod)
+    {
+        if (down && depthOverlayRenderer)
+        {
+            const bool full = depthOverlayRenderer->ToggleHudFullscreen();
+            // Ensure 2D HUD is visible when switching to fullscreen alignment overlay
+            if (full && xtionCamera && xtionCamera->isConnected())
+            {
+                const auto m = depthOverlayRenderer->GetMode();
+                if (m == DepthOverlayMode::Off)
+                {
+                    depthOverlayRenderer->SetMode(DepthOverlayMode::Hud2D);
+                }
+                else if (m == DepthOverlayMode::PointCloud3D)
+                {
+                    depthOverlayRenderer->SetMode(DepthOverlayMode::Both);
+                }
+            }
+            Log::I("Depth 2D HUD layout: %s\n", full ? "Full-Screen Alignment Overlay" : "Corner PiP");
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_F8, [this](bool down, uint16_t mod)
+    {
+        if (down)
+        {
+            opt.drawXtionFrustum = !opt.drawXtionFrustum;
+            Log::I("Xtion camera frustum gizmo: %s\n", opt.drawXtionFrustum ? "ON" : "OFF");
+            UpdateXtionHudText();
+        }
+    });
+
     // Live Xtion modelTransform (T_splat_from_cam) calibration hotkeys
     auto adjustTranslation = [this](const glm::vec3& axis, uint16_t mod)
     {
         const float step = (mod & KMOD_SHIFT) ? 0.01f : 0.05f;
         xtionTransformConfig.translation += axis * step;
+        xtionCalibSaved = false;
         SyncXtionTransform();
     };
     auto adjustRotation = [this](const glm::vec3& axisDeg, uint16_t mod)
     {
         const float step = (mod & KMOD_SHIFT) ? 1.0f : 5.0f;
         xtionTransformConfig.rotationDeg += axisDeg * step;
+        xtionCalibSaved = false;
         SyncXtionTransform();
     };
 
@@ -849,6 +961,7 @@ bool App::Init()
         {
             const float factor = (mod & KMOD_SHIFT) ? 0.99f : 0.95f;
             xtionTransformConfig.scale = std::max(0.05f, xtionTransformConfig.scale * factor);
+            xtionCalibSaved = false;
             SyncXtionTransform();
         }
     });
@@ -859,6 +972,7 @@ bool App::Init()
         {
             const float factor = (mod & KMOD_SHIFT) ? 1.01f : 1.05f;
             xtionTransformConfig.scale = std::min(20.0f, xtionTransformConfig.scale * factor);
+            xtionCalibSaved = false;
             SyncXtionTransform();
         }
     });
@@ -868,6 +982,7 @@ bool App::Init()
         if (down)
         {
             xtionTransformConfig.Reset();
+            xtionCalibSaved = false;
             SyncXtionTransform();
             Log::I("Xtion modelTransform reset to default\n");
         }
@@ -878,6 +993,7 @@ bool App::Init()
         if (down && flyCam)
         {
             xtionTransformConfig.AlignToCamera(flyCam->GetCameraMat());
+            xtionCalibSaved = false;
             SyncXtionTransform();
             Log::I("Xtion modelTransform aligned to current camera\n");
         }
@@ -1151,7 +1267,20 @@ void App::UpdateXtionHudText()
     const char* depthModeStr = depthOverlayRenderer
                                    ? DepthOverlayRenderer::GetModeName(depthOverlayRenderer->GetMode())
                                    : "N/A";
-    const char* camStr = (xtionCamera && xtionCamera->IsConnected()) ? "Live" : "NoCam";
+    const char* camStr = "NoCam";
+    if (xtionCamera)
+    {
+        if (xtionCamera->IsMockupActive())
+        {
+            camStr = "Mockup";
+        }
+        else if (xtionCamera->IsHardwareConnected())
+        {
+            camStr = "Live";
+        }
+    }
+    const char* calibTag = xtionCalibSaved ? "Saved" : "Unsaved";
+    const char* hudStyleTag = (depthOverlayRenderer && depthOverlayRenderer->IsHudFullscreen()) ? "Full" : "PiP";
     const char* poseStr = (poseRenderer && poseRenderer->IsEnabled())
                               ? (poseRenderer->IsUsingTestSkeleton() ? "Test" : "Live")
                               : "Off";
@@ -1173,8 +1302,8 @@ void App::UpdateXtionHudText()
         const float normalW = std::max(0.0f, 1.0f - std::clamp(morphGlobalWeight + morphPerGaussWeight, 0.0f, 1.0f));
         const float estBpm = (estimatedBeatPeriodSec > 0.1f) ? (60.0f / estimatedBeatPeriodSec) : 0.0f;
         std::snprintf(buf, sizeof(buf),
-                      "Xtion[%s]: %s | Pose: %s(%s)\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | Tr=%.2f L=%.2f M=%.2f H=%.2f",
-                      camStr, depthModeStr, poseStr, poseDepthStr,
+                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | Tr=%.2f L=%.2f M=%.2f H=%.2f",
+                      camStr, depthModeStr, hudStyleTag, poseStr, poseDepthStr, calibTag,
                       xtionTransformConfig.translation.x,
                       xtionTransformConfig.translation.y,
                       xtionTransformConfig.translation.z,
@@ -1190,8 +1319,8 @@ void App::UpdateXtionHudText()
     else
     {
         std::snprintf(buf, sizeof(buf),
-                      "Xtion[%s]: %s | Pose: %s(%s)\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nAudioLvl: Tr=%.2f L=%.2f M=%.2f H=%.2f",
-                      camStr, depthModeStr, poseStr, poseDepthStr,
+                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nAudioLvl: Tr=%.2f L=%.2f M=%.2f H=%.2f",
+                      camStr, depthModeStr, hudStyleTag, poseStr, poseDepthStr, calibTag,
                       xtionTransformConfig.translation.x,
                       xtionTransformConfig.translation.y,
                       xtionTransformConfig.translation.z,
@@ -1204,6 +1333,75 @@ void App::UpdateXtionHudText()
     }
 
     xtionHudText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 2), 36, WHITE, BLACK, buf);
+}
+
+void App::DrawXtionFrustumGizmo()
+{
+    if (!debugRenderer || !opt.drawXtionFrustum)
+    {
+        return;
+    }
+
+    const glm::mat4 m = xtionTransformConfig.ToMatrix();
+    auto xform = [&](const glm::vec3& pCam) -> glm::vec3
+    {
+        return glm::vec3(m * glm::vec4(pCam, 1.0f));
+    };
+
+    // Xtion camera origin & RGB local axes (+X right red, +Y down green, +Z forward blue)
+    const glm::vec3 origin = xform(glm::vec3(0.0f));
+    debugRenderer->Line(origin, xform(glm::vec3(0.25f, 0.0f, 0.0f)), glm::vec3(1.0f, 0.2f, 0.2f));
+    debugRenderer->Line(origin, xform(glm::vec3(0.0f, 0.25f, 0.0f)), glm::vec3(0.2f, 1.0f, 0.2f));
+    debugRenderer->Line(origin, xform(glm::vec3(0.0f, 0.0f, 0.25f)), glm::vec3(0.2f, 0.6f, 1.0f));
+
+    // Wireframe depth frustum using active Xtion intrinsics (near=0.45m, far=3.45m)
+    XtionCamera::DepthIntrinsics intr;
+    if (xtionCamera)
+    {
+        intr = xtionCamera->getIntrinsics();
+    }
+    const float w = 640.0f;
+    const float h = 480.0f;
+    const float zNear = 0.45f;
+    const float zFar = 3.45f;
+
+    auto cornerAt = [&](float u, float v, float z) -> glm::vec3
+    {
+        float x = (u - intr.cx) * z / std::max(intr.fx, 1.0f);
+        float y = (v - intr.cy) * z / std::max(intr.fy, 1.0f);
+        return xform(glm::vec3(x, y, z));
+    };
+
+    const glm::vec3 nTL = cornerAt(0, 0, zNear);
+    const glm::vec3 nTR = cornerAt(w, 0, zNear);
+    const glm::vec3 nBR = cornerAt(w, h, zNear);
+    const glm::vec3 nBL = cornerAt(0, h, zNear);
+
+    const glm::vec3 fTL = cornerAt(0, 0, zFar);
+    const glm::vec3 fTR = cornerAt(w, 0, zFar);
+    const glm::vec3 fBR = cornerAt(w, h, zFar);
+    const glm::vec3 fBL = cornerAt(0, h, zFar);
+
+    const glm::vec3 cyan(0.15f, 0.90f, 1.0f);
+    const glm::vec3 yellow(1.0f, 0.85f, 0.15f);
+
+    // Near rectangle (yellow)
+    debugRenderer->Line(nTL, nTR, yellow);
+    debugRenderer->Line(nTR, nBR, yellow);
+    debugRenderer->Line(nBR, nBL, yellow);
+    debugRenderer->Line(nBL, nTL, yellow);
+
+    // Far rectangle (cyan)
+    debugRenderer->Line(fTL, fTR, cyan);
+    debugRenderer->Line(fTR, fBR, cyan);
+    debugRenderer->Line(fBR, fBL, cyan);
+    debugRenderer->Line(fBL, fTL, cyan);
+
+    // Frustum rays from origin through near to far
+    debugRenderer->Line(origin, fTL, cyan);
+    debugRenderer->Line(origin, fTR, cyan);
+    debugRenderer->Line(origin, fBR, cyan);
+    debugRenderer->Line(origin, fBL, cyan);
 }
 
 void App::EnsureAudioInitialized()
@@ -1645,6 +1843,7 @@ bool App::Render(float dt, const glm::ivec2& windowSize)
 
         if (opt.drawDebug)
         {
+            DrawXtionFrustumGizmo();
             debugRenderer->Render(cameraMat, projMat, viewport, nearFar);
         }
 
