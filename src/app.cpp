@@ -1371,13 +1371,22 @@ void App::UpdateXtionHudText()
         am = audioAnalyzer->GetMetrics();
     }
 
-    char buf[512];
+    const char* controlsHelp =
+        "\n--- Controls (F2 hide) ---\n"
+        "Depth: [o] Mode  [F3] 3D Cloud  [F4] Mockup  [F7] PiP/Full  [F8] Frustum\n"
+        "Pose:  [F9] Live Detect  [F10] Pose-Only  [v] Test Skel  [z] DepthTest\n"
+        "Calib: [j/l u/m i/k] Move  [1-6] Pitch/Yaw/Roll  [-/=] Scale  [Shift]=Fine\n"
+        "       [b] AlignCam  [0] Reset  [F5/F6] Save/Load  [x] PrintMat\n"
+        "Audio: [r] Mode  [[/]] Intensity  [\\] Source/DemoBeat\n"
+        "Move:  [WASD] Fly  [T/G] Up/Dn  [Q/E] Roll  [Drag/Arrows] Look  [F1] FPS";
+
+    char buf[1024];
     if (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph))
     {
         const float normalW = std::max(0.0f, 1.0f - std::clamp(morphGlobalWeight + morphPerGaussWeight, 0.0f, 1.0f));
         const float estBpm = (estimatedBeatPeriodSec > 0.1f) ? (60.0f / estimatedBeatPeriodSec) : 0.0f;
         std::snprintf(buf, sizeof(buf),
-                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | Tr=%.2f L=%.2f M=%.2f H=%.2f",
+                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | Tr=%.2f L=%.2f M=%.2f H=%.2f%s",
                       camStr, depthModeStr, hudStyleTag, poseStr, poseDepthStr, calibTag,
                       xtionTransformConfig.translation.x,
                       xtionTransformConfig.translation.y,
@@ -1389,12 +1398,13 @@ void App::UpdateXtionHudText()
                       audioModeStr, normalW, morphGlobalWeight, morphPerGaussWeight,
                       effectiveAudioIntensity, audioDevStr.c_str(),
                       recentHitTimes5s.size(), estBpm,
-                      am.transient, am.low, am.mid, am.high);
+                      am.transient, am.low, am.mid, am.high,
+                      controlsHelp);
     }
     else
     {
         std::snprintf(buf, sizeof(buf),
-                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nAudioLvl: Tr=%.2f L=%.2f M=%.2f H=%.2f",
+                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nAudioLvl: Tr=%.2f L=%.2f M=%.2f H=%.2f%s",
                       camStr, depthModeStr, hudStyleTag, poseStr, poseDepthStr, calibTag,
                       xtionTransformConfig.translation.x,
                       xtionTransformConfig.translation.y,
@@ -1404,10 +1414,11 @@ void App::UpdateXtionHudText()
                       xtionTransformConfig.rotationDeg.z,
                       xtionTransformConfig.scale,
                       audioModeStr, audioIntensity, audioDevStr.c_str(),
-                      am.transient, am.low, am.mid, am.high);
+                      am.transient, am.low, am.mid, am.high,
+                      controlsHelp);
     }
 
-    xtionHudText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 2), 36, WHITE, BLACK, buf);
+    xtionHudText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 2), 40, WHITE, BLACK, buf);
 }
 
 void App::DrawXtionFrustumGizmo()
