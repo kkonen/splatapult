@@ -90,6 +90,8 @@ public:
         uint32_t maxSplats = 0; // 0 = no limit (use all splats from .ply)
         std::string audioDevice;
         int audioChannel = 0; // 0 = In1(L), 1 = In2(R), 2 = Mix(L+R)
+        float audioNoiseGate = 0.0003f; // Raw RMS noise threshold for 5s window & rhythm detection
+        float audioHighPassHz = 45.0f;  // Input high-pass cutoff (Hz) to strip DC/rumble (0 = off)
     };
 
 protected:
@@ -180,6 +182,7 @@ protected:
     float virtualRoll;
     float virtualUp;
     uint32_t fpsText;
+    float lastFps = 0.0f;
     uint32_t xtionHudText = 0;
     uint32_t frameNum;
 

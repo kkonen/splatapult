@@ -57,7 +57,6 @@ in vec3 cov3_col2;
 
 out vec4 geom_color;  // radiance of splat
 out vec4 geom_cov2;  // 2D screen space covariance matrix of the gaussian
-out vec2 geom_p;  // the 2D screen space center of the gaussian, (z is alpha)
 
 vec3 ComputeRadianceFromSH(const vec3 v)
 {
@@ -312,7 +311,6 @@ void main(void)
         gl_Position = vec4(0.0f, 0.0f, -10.0f, 1.0f);
         geom_color = vec4(0.0f);
         geom_cov2 = vec4(1.0f, 0.0f, 0.0f, 1.0f);
-        geom_p = vec2(0.0f);
         return;
     }
     float audioScale;
@@ -327,7 +325,6 @@ void main(void)
         gl_Position = vec4(0.0f, 0.0f, -10.0f, 1.0f);
         geom_color = vec4(0.0f);
         geom_cov2 = vec4(1.0f, 0.0f, 0.0f, 1.0f);
-        geom_p = vec2(0.0f);
         return;
     }
 
@@ -371,11 +368,9 @@ void main(void)
     cov2D[1][1] += 0.3f;
     geom_cov2 = vec4(cov2D[0], cov2D[1]); // cram it into a vec4
 
-    // geom_p is the gaussian center transformed into screen space
+    // clip-space position of the gaussian center
     vec4 p4 = projMat * t;
-    geom_p = vec2(p4.x / p4.w, p4.y / p4.w);
-    geom_p.x = 0.5f * (WIDTH + (geom_p.x * WIDTH) + (2.0f * X0));
-    geom_p.y = 0.5f * (HEIGHT + (geom_p.y * HEIGHT) + (2.0f * Y0));
+    p4.x += (X0 + Y0) * 0.0f; // keep viewport.xy referenced if needed
 
     // Soften opacity slightly as Gaussians expand during audio modulation so large splats
     // blend smoothly instead of looking like thick overlapping discs.

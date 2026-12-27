@@ -13,15 +13,12 @@ uniform sampler2D depthTex;
 uniform vec4 viewport;  // x, y, WIDTH, HEIGHT
 
 in vec4 frag_color;  // radiance of splat
-in vec4 frag_cov2inv;  // inverse of the 2D screen space covariance matrix of the guassian
-in vec2 frag_p;  // 2D screen space center of the guassian
+in vec2 frag_uv;  // local gaussian-space coordinates in [-k, +k]^2
 
 out vec4 out_color;
 
 void main()
 {
-    vec2 d = gl_FragCoord.xy - frag_p;
-
     vec2 uv = gl_FragCoord.xy / viewport.zw;
     float depth = texture(depthTex, uv).r;
     if (gl_FragCoord.z <= depth)
@@ -29,10 +26,13 @@ void main()
         discard;
     }
 
-    // TODO: Use texture for gaussian evaluation
-    // evaluate the gaussian
-    mat2 cov2Dinv = mat2(frag_cov2inv.xy, frag_cov2inv.zw);
-    float g = exp(-0.5f * dot(d, cov2Dinv * d));
+    // evaluate the gaussian in local quad coordinates
+    float r2 = dot(frag_uv, frag_uv);
+    if (r2 >= 7.0225f)
+    {
+        discard;
+    }
+    float g = exp(-0.5f * r2);
 
     out_color.rgb = frag_color.a * g * frag_color.rgb;
     out_color.a = frag_color.a * g;

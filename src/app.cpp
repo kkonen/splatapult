@@ -63,7 +63,10 @@ enum optionIndex
     NOSH,
     AUDIO_DEV,
     AUDIO_CH,
+    NOISE_GATE,
+    HIGH_PASS,
     MAX_SPLATS,
+    NO_FPS,
 };
 
 struct Arg : public option::Arg
@@ -94,7 +97,10 @@ const option::Descriptor usage[] =
     { NOSH, 0, "", "nosh", option::Arg::None,             "  --nosh            Don't load/render full sh, this will reduce memory usage and higher performance" },
     { AUDIO_DEV, 0, "", "audio-device", Arg::Required,    "  --audio-device=NAME  Prefer PulseAudio capture source matching NAME (e.g. DUO-CAPTURE)" },
     { AUDIO_CH, 0, "", "audio-channel", Arg::Required,    "  --audio-channel=CH   Audio input channel: 1 (Input 1/Left, default), 2 (Input 2/Right), or mix" },
+    { NOISE_GATE, 0, "", "noise-gate", Arg::Required,     "  --noise-gate=VAL     Raw RMS mic noise threshold for 5s transient window (default 0.0003, 0=off)" },
+    { HIGH_PASS, 0, "", "high-pass", Arg::Required,       "  --high-pass=HZ       Input high-pass filter cutoff in Hz to remove rumble (default 45, 0=off)" },
     { MAX_SPLATS, 0, "", "max-splats", Arg::Required,     "  --max-splats=N       Prune loaded cloud to N highest-priority splats (great for iGPUs/NUCs)" },
+    { NO_FPS, 0, "", "no-fps", option::Arg::None,         "  --no-fps             Start with the FPS counter hidden (toggle anytime with F1)" },
     { UNKNOWN, 0, "", "", option::Arg::None,              "\nExamples:\n  splatapult data/test.ply\n  splatapult --audio-device=DUO-CAPTURE --audio-channel=1 data/test.ply" },
     { 0, 0, 0, 0, 0, 0}
 };
@@ -314,6 +320,7 @@ Desktop Controls\n\
 * v - toggle 3D pose skeleton visibility\n\
 * z - toggle 3D pose skeleton depth test (occluded vs always visible)\n\
 * F2 - toggle Xtion/Pose calibration HUD readout\n\
+* F1 - toggle FPS counter on/off\n\
 * j/l, u/m, i/k - calibrate Xtion translation X, Y, Z (hold Shift for fine step)\n\
 * 1/2, 3/4, 5/6 - calibrate Xtion pitch, yaw, roll (hold Shift for fine step)\n\
 * - / = - calibrate Xtion scale down / up (hold Shift for fine step)\n\
@@ -324,6 +331,7 @@ Desktop Controls\n\
 * [ / ] - decrease / increase audio reactivity sensitivity (hold Shift for fine step)\n\
 * \\ - cycle audio capture device (Roland DUO-CAPTURE / mic / Demo Beat / loopback)\n\
 * ' - cycle audio input channel: In1(L) / In2(R) / Mix(L+R)\n\
+* PageUp / PageDown - raise / lower microphone noise threshold for 5s window\n\
 * 7 - record current camera viewpoint for rhythm-driven tour\n\
 * 8 - undo last recorded viewpoint (Shift+8 to clear all)\n\
 * 9 - play / pause rhythm-driven camera tour between recorded viewpoints\n\
@@ -428,6 +436,30 @@ App::ParseResult App::ParseArguments(int argc, const char* argv[])
         }
     }
 
+    if (options[NOISE_GATE] && options[NOISE_GATE].arg)
+    {
+        try
+        {
+            float val = std::stof(options[NOISE_GATE].arg);
+            opt.audioNoiseGate = std::clamp(val, 0.0f, 0.5f);
+        }
+        catch (...)
+        {
+            Log::W("Invalid --noise-gate value \"%s\"; ignoring\n", options[NOISE_GATE].arg);
+        }
+    }
+    if (options[HIGH_PASS] && options[HIGH_PASS].arg)
+    {
+        try
+        {
+            float val = std::stof(options[HIGH_PASS].arg);
+            opt.audioHighPassHz = std::clamp(val, 0.0f, 500.0f);
+        }
+        catch (...)
+        {
+            Log::W("Invalid --high-pass value \"%s\"; ignoring\n", options[HIGH_PASS].arg);
+        }
+    }
     if (options[MAX_SPLATS] && options[MAX_SPLATS].arg)
     {
         try
@@ -442,6 +474,11 @@ App::ParseResult App::ParseArguments(int argc, const char* argv[])
         {
             Log::W("Invalid --max-splats value \"%s\"; ignoring\n", options[MAX_SPLATS].arg);
         }
+    }
+
+    if (options[NO_FPS])
+    {
+        opt.drawFps = false;
     }
 
     bool unknownOptionFound = false;
@@ -707,6 +744,8 @@ bool App::Init()
 
     audioAnalyzer = std::make_shared<AudioAnalyzer>();
     audioAnalyzer->SetInputChannel(static_cast<AudioInputChannel>(opt.audioChannel));
+    audioAnalyzer->SetNoiseGate(opt.audioNoiseGate);
+    audioAnalyzer->SetHighPassHz(opt.audioHighPassHz);
     // Audio capture is initialized lazily when the user enables audio reactivity ('r' or '\'),
     // keeping .ply-only startup completely clean with zero PulseAudio overhead.
     UpdateAudioModulation();
@@ -1255,6 +1294,33 @@ bool App::Init()
         }
     });
 
+    inputBuddy->OnKey(SDLK_PAGEUP, [this](bool down, uint16_t mod)
+    {
+        if (down && audioAnalyzer)
+        {
+            float g = opt.audioNoiseGate;
+            if (g < 0.00005f) g = 0.0001f;
+            else g = std::min(0.25f, g * ((mod & KMOD_SHIFT) ? 1.12f : 1.40f));
+            opt.audioNoiseGate = g;
+            audioAnalyzer->SetNoiseGate(g);
+            Log::I("Audio noise threshold: %.5f\n", g);
+            UpdateXtionHudText();
+        }
+    });
+
+    inputBuddy->OnKey(SDLK_PAGEDOWN, [this](bool down, uint16_t mod)
+    {
+        if (down && audioAnalyzer)
+        {
+            float g = opt.audioNoiseGate * ((mod & KMOD_SHIFT) ? 0.88f : 0.70f);
+            if (g < 0.00004f) g = 0.0f;
+            opt.audioNoiseGate = g;
+            audioAnalyzer->SetNoiseGate(g);
+            Log::I("Audio noise threshold: %.5f%s\n", g, (g == 0.0f) ? " (OFF)" : "");
+            UpdateXtionHudText();
+        }
+    });
+
     // Rhythm-driven camera viewpoint tour hotkeys
     inputBuddy->OnKey(SDLK_7, [this](bool down, uint16_t mod)
     {
@@ -1405,8 +1471,10 @@ bool App::Init()
             }
             else if (opt.drawFps && fpsText == 0)
             {
-                fpsText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 0), (int)TEXT_NUM_ROWS, WHITE, BLACK, "fps:");
+                std::string text = (lastFps > 0.0f) ? ("fps: " + std::to_string((int)lastFps)) : "fps:";
+                fpsText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 0), (int)TEXT_NUM_ROWS, WHITE, BLACK, text);
             }
+            Log::I("FPS counter: %s\n", opt.drawFps ? "ON" : "OFF");
         }
     });
 
@@ -1505,7 +1573,14 @@ bool App::Init()
     });
 #endif // USE_SDL
 
-    fpsText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 0), (int)TEXT_NUM_ROWS, WHITE, BLACK, "fps:");
+    if (opt.drawFps)
+    {
+        fpsText = textRenderer->AddScreenTextWithDropShadow(glm::ivec2(0, 0), (int)TEXT_NUM_ROWS, WHITE, BLACK, "fps:");
+    }
+    else
+    {
+        fpsText = 0;
+    }
     UpdateXtionHudText();
 
     return true;
@@ -1584,7 +1659,8 @@ void App::UpdateXtionHudText()
     if (cameraTour && cameraTour->IsPlaying())
     {
         std::snprintf(tourLine, sizeof(tourLine),
-                      "Tour: PLAY (%zu pts, seg %d, spd=%.2f, vel=%.2fx, ~%.0fbpm)",
+                      "Tour: PLAY%s (%zu pts, seg %d, spd=%.2f, vel=%.2fx, ~%.0fbpm)",
+                      cameraTour->HasLookOffset() ? "+LOOK" : "",
                       cameraTour->GetViewpointCount(),
                       cameraTour->GetCurrentSegment() + 1,
                       cameraTour->GetBaseSpeed(),
@@ -1605,11 +1681,16 @@ void App::UpdateXtionHudText()
         "Pose:  [F9] Live Detect  [F10] Pose-Only  [v] Test Skel  [z] DepthTest\n"
         "Calib: [j/l u/m i/k] Move  [1-6] Pitch/Yaw/Roll  [-/=] Scale  [Shift]=Fine\n"
         "       [b] AlignCam  [0] Reset  [F5/F6] Save/Load  [x] PrintMat\n"
-        "Audio: [r] Mode  [[/]] Intensity  [\\] Source/DemoBeat  ['] Ch(In1/In2/Mix)\n"
+        "Audio: [r] Mode  [[/]] Gain  [\\] Src/Demo  ['] Ch  [PgUp/PgDn] NoiseGate\n"
         "Tour:  [7] RecPt  [8/Sh+8] Undo/Clr  [9] Play/Pause  [,/.] Spd  [;/Sh+;] Save/Ld\n"
         "Move:  [WASD] Fly  [T/G] Up/Dn  [Q/E] Roll  [Drag/Arrows] Look  [F1] FPS";
 
+    const char* gateStateStr = (!audioAnalyzer || !audioAnalyzer->IsCapturing())
+                                   ? "OFF"
+                                   : (am.aboveGate ? "OPEN" : "GATED");
+
     char buf[1280];
+    const float hpfHz = audioAnalyzer ? audioAnalyzer->GetHighPassHz() : opt.audioHighPassHz;
     const bool is3ViewHud =
         (audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorph) ||
          audioModMode == static_cast<int>(SplatRenderer::AudioModulationMode::TransientMorphComplement));
@@ -1618,7 +1699,7 @@ void App::UpdateXtionHudText()
         const float normalW = std::max(0.0f, 1.0f - std::clamp(morphGlobalWeight + morphPerGaussWeight, 0.0f, 1.0f));
         const float estBpm = (estimatedBeatPeriodSec > 0.1f) ? (60.0f / estimatedBeatPeriodSec) : 0.0f;
         std::snprintf(buf, sizeof(buf),
-                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | Tr=%.2f L=%.2f M=%.2f H=%.2f\n%s%s",
+                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s N=%.2f G=%.2f P=%.2f I=%.2fx [%s]\n5sWin: hits=%zu ~%.0fbpm | HPF=%.0fHz Gate=%.4f(%s) | TrBM=%.2f L=%.2f M=%.2f\n%s%s",
                       camStr, depthModeStr, hudStyleTag, poseStr, poseDepthStr, calibTag,
                       xtionTransformConfig.translation.x,
                       xtionTransformConfig.translation.y,
@@ -1630,14 +1711,15 @@ void App::UpdateXtionHudText()
                       audioModeStr, normalW, morphGlobalWeight, morphPerGaussWeight,
                       effectiveAudioIntensity, audioDevStr.c_str(),
                       recentHitTimes5s.size(), estBpm,
-                      am.transient, am.low, am.mid, am.high,
+                      hpfHz, opt.audioNoiseGate, gateStateStr,
+                      am.transient, am.low, am.mid,
                       tourLine,
                       controlsHelp);
     }
     else
     {
         std::snprintf(buf, sizeof(buf),
-                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nAudioLvl: Tr=%.2f L=%.2f M=%.2f H=%.2f\n%s%s",
+                      "Xtion[%s]: %s(%s) | Pose: %s(%s) | Calib:%s\nT(%.2f,%.2f,%.2f) R(%.0f,%.0f,%.0f) S(%.2f)\nAudio: %s x%.2f [%s]\nHPF=%.0fHz Gate=%.4f Raw=%.4f(%s) | TrBM=%.2f L=%.2f M=%.2f H=%.2f\n%s%s",
                       camStr, depthModeStr, hudStyleTag, poseStr, poseDepthStr, calibTag,
                       xtionTransformConfig.translation.x,
                       xtionTransformConfig.translation.y,
@@ -1647,6 +1729,7 @@ void App::UpdateXtionHudText()
                       xtionTransformConfig.rotationDeg.z,
                       xtionTransformConfig.scale,
                       audioModeStr, audioIntensity, audioDevStr.c_str(),
+                      hpfHz, opt.audioNoiseGate, am.rawRms, gateStateStr,
                       am.transient, am.low, am.mid, am.high,
                       tourLine,
                       controlsHelp);
@@ -1806,6 +1889,8 @@ void App::EnsureAudioInitialized()
     {
         audioInitAttempted = true;
         audioAnalyzer->SetInputChannel(static_cast<AudioInputChannel>(opt.audioChannel));
+        audioAnalyzer->SetNoiseGate(opt.audioNoiseGate);
+        audioAnalyzer->SetHighPassHz(opt.audioHighPassHz);
         audioAnalyzer->Init(opt.audioDevice);
     }
 }
@@ -1848,9 +1933,13 @@ void App::UpdateAudioModulation(float dt)
                 const float safeDt = std::clamp(dt, 0.0f, 0.1f);
                 audioClockSec += safeDt;
 
-                // 1. Record into rolling 5-second audio window
+                // 1. Record into rolling 5-second audio window (only sample signal when above mic noise threshold)
                 constexpr float WINDOW_SEC = 5.0f;
-                audioWindow5s.push_back({audioClockSec, m.transient, m.low, m.mid, m.high});
+                const float gatedTransient = m.aboveGate ? m.transient : 0.0f;
+                if (m.aboveGate)
+                {
+                    audioWindow5s.push_back({audioClockSec, gatedTransient, m.low, m.mid, m.high});
+                }
                 while (!audioWindow5s.empty() && (audioClockSec - audioWindow5s.front().timeSec) > WINDOW_SEC)
                 {
                     audioWindow5s.pop_front();
@@ -1892,14 +1981,15 @@ void App::UpdateAudioModulation(float dt)
                     winMax = trVals.back();
                 }
 
-                // 3. Detect fitting transients relative to the 5-second rolling window
+                // 3. Detect fitting transients relative to the 5-second rolling window (strictly gated by mic noise threshold)
                 const float adaptiveThresh = std::max(0.16f, std::max(winMean + 0.85f * winStd, winP75));
-                const float onsetSlope = m.transient - prevAudioTransient;
+                const float onsetSlope = gatedTransient - prevAudioTransient;
                 const float sinceLastHit = audioClockSec - lastHitTimeSec;
                 const float minRefractory = std::clamp(estimatedBeatPeriodSec * 0.45f, 0.16f, 0.35f);
-                const bool isFittingTransient = (sinceLastHit >= minRefractory) &&
+                const bool isFittingTransient = m.aboveGate &&
+                                                (sinceLastHit >= minRefractory) &&
                                                 (onsetSlope > 0.035f) &&
-                                                (m.transient >= adaptiveThresh);
+                                                (gatedTransient >= adaptiveThresh);
 
                 if (isFittingTransient)
                 {
@@ -2012,7 +2102,7 @@ void App::UpdateAudioModulation(float dt)
                     (modeEnum == SplatRenderer::AudioModulationMode::TransientMorphComplement) ? 1.0f : 0.0f;
             }
 
-            prevAudioTransient = m.transient;
+            prevAudioTransient = m.aboveGate ? m.transient : 0.0f;
         }
     }
 
@@ -2028,6 +2118,7 @@ void App::ProcessEvent(const SDL_Event& event)
 
 void App::UpdateFps(float fps)
 {
+    lastFps = fps;
     if (!opt.drawFps)
     {
         return;
@@ -2151,6 +2242,23 @@ bool App::Process(float dt)
     const float safeDt = std::clamp(dt, 0.001f, 0.1f);
     if (cameraTour && cameraTour->IsPlaying())
     {
+        InputBuddy::Joypad joypad = inputBuddy->GetJoypad();
+        float roll = 0.0f;
+        roll -= joypad.lb ? 1.0f : 0.0f;
+        roll += joypad.rb ? 1.0f : 0.0f;
+        const glm::vec2 stickLook = glm::clamp(joypad.rightStick + virtualRightStick, -1.0f, 1.0f);
+        const float rollInput = glm::clamp(roll + virtualRoll, -1.0f, 1.0f);
+
+        const float yawDeltaRad = ROT_SPEED * (-stickLook.x * safeDt - mouseLookStick.x);
+        const float pitchDeltaRad = ROT_SPEED * (stickLook.y * safeDt + mouseLookStick.y);
+        const float rollDeltaRad = ROT_SPEED * (rollInput * safeDt);
+        const bool lookInputActive = mouseLook ||
+                                     (glm::length(stickLook) > 0.01f) ||
+                                     (glm::length(mouseLookStick) > 0.0001f) ||
+                                     (std::fabs(rollInput) > 0.05f);
+
+        cameraTour->UpdateLookAround(safeDt, yawDeltaRad, pitchDeltaRad, rollDeltaRad, lookInputActive);
+
         AudioMetrics am{};
         const bool audioActive = (audioAnalyzer && audioAnalyzer->IsCapturing());
         if (audioActive)

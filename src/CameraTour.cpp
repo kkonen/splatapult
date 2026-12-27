@@ -76,6 +76,7 @@ bool CameraTour::Start()
     prevEnergy = 0.0f;
     beatSurgeEnv = 0.0f;
     smoothVelMul = 1.0f;
+    ResetLookAround();
     if (currentSegment >= static_cast<int>(viewpoints.size()))
     {
         currentSegment = 0;
@@ -87,6 +88,73 @@ bool CameraTour::Start()
 void CameraTour::Stop()
 {
     playing = false;
+    ResetLookAround();
+}
+
+void CameraTour::ResetLookAround()
+{
+    lookYawRad = 0.0f;
+    lookPitchRad = 0.0f;
+    lookRollRad = 0.0f;
+    lookIdleSec = 0.0f;
+}
+
+bool CameraTour::HasLookOffset() const
+{
+    return (std::fabs(lookYawRad) > 0.0004f) ||
+           (std::fabs(lookPitchRad) > 0.0004f) ||
+           (std::fabs(lookRollRad) > 0.0004f);
+}
+
+glm::quat CameraTour::GetLookOffsetQuat() const
+{
+    const glm::quat qYaw = glm::angleAxis(lookYawRad, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::quat qPitch = glm::angleAxis(lookPitchRad, glm::vec3(1.0f, 0.0f, 0.0f));
+    const glm::quat qRoll = glm::angleAxis(lookRollRad, glm::vec3(0.0f, 0.0f, -1.0f));
+    return glm::normalize(qYaw * qPitch * qRoll);
+}
+
+void CameraTour::UpdateLookAround(float dt, float yawDeltaRad, float pitchDeltaRad, float rollDeltaRad, bool inputActive)
+{
+    const float safeDt = std::clamp(dt, 0.0f, 0.1f);
+    constexpr float PI = 3.14159265359f;
+    constexpr float TWO_PI = 6.28318530718f;
+
+    if (inputActive)
+    {
+        lookIdleSec = 0.0f;
+        lookYawRad += yawDeltaRad;
+        // Wrap yaw to [-pi, +pi] so returning always takes the shortest angular path
+        lookYawRad = std::fmod(lookYawRad + PI, TWO_PI);
+        if (lookYawRad < 0.0f)
+        {
+            lookYawRad += TWO_PI;
+        }
+        lookYawRad -= PI;
+
+        lookPitchRad = std::clamp(lookPitchRad + pitchDeltaRad, -1.35f, 1.35f);
+        lookRollRad = std::clamp(lookRollRad + rollDeltaRad, -1.0f, 1.0f);
+    }
+    else if (HasLookOffset())
+    {
+        lookIdleSec += safeDt;
+        // Brief gentle hold (0.35s) after input stops, then ramp smoothly into a slow glide back
+        constexpr float HOLD_SEC = 0.35f;
+        constexpr float RAMP_SEC = 0.85f;
+        constexpr float RETURN_TAU_SEC = 1.35f;
+        const float returnRamp = std::clamp((lookIdleSec - HOLD_SEC) / RAMP_SEC, 0.0f, 1.0f);
+        if (returnRamp > 0.0f && safeDt > 0.0f)
+        {
+            const float decay = std::exp(-(safeDt * returnRamp) / RETURN_TAU_SEC);
+            lookYawRad *= decay;
+            lookPitchRad *= decay;
+            lookRollRad *= decay;
+            if (!HasLookOffset())
+            {
+                ResetLookAround();
+            }
+        }
+    }
 }
 
 bool CameraTour::TogglePlay()
@@ -150,7 +218,7 @@ void CameraTour::UpdateRhythm(float dt, const AudioMetrics& audio, bool audioAct
     const float slope = energy - prevEnergy;
     prevEnergy = energy;
 
-    if (sinceBeat >= minRefractory && slope > 0.03f && energy >= beatThresh)
+    if (audio.aboveGate && sinceBeat >= minRefractory && slope > 0.03f && energy >= beatThresh)
     {
         lastBeatSec = clockSec;
         beatTimes5s.push_back(clockSec);
@@ -291,7 +359,18 @@ bool CameraTour::Update(float dt, const AudioMetrics& audio, bool audioActive, g
         currentSegment = (currentSegment + 1) % n;
     }
 
-    outCameraMat = EvaluatePose(currentSegment, segmentT);
+    glm::mat4 basePose = EvaluatePose(currentSegment, segmentT);
+    if (HasLookOffset())
+    {
+        const glm::vec3 basePos = glm::vec3(basePose[3]);
+        const glm::quat baseRot = glm::normalize(glm::quat(glm::mat3(basePose)));
+        const glm::quat finalRot = glm::normalize(baseRot * GetLookOffsetQuat());
+        outCameraMat = MakeMat4(finalRot, basePos);
+    }
+    else
+    {
+        outCameraMat = basePose;
+    }
     return true;
 }
 

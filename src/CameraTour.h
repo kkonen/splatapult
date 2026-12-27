@@ -41,8 +41,16 @@ public:
     int GetCurrentSegment() const { return currentSegment; }
 
     // Advances tour along spline using rhythm-driven velocity and writes the interpolated
-    // camera-to-world matrix into outCameraMat. Returns true if outCameraMat was updated.
+    // camera-to-world matrix into outCameraMat (including any temporary look-around offset).
+    // Returns true if outCameraMat was updated.
     bool Update(float dt, const AudioMetrics& audio, bool audioActive, glm::mat4& outCameraMat);
+
+    // Applies temporary user look-around (mouse drag / arrow keys / gamepad right stick / roll)
+    // while in tour mode. When no look input is active, smoothly drifts back to the tour view.
+    void UpdateLookAround(float dt, float yawDeltaRad, float pitchDeltaRad, float rollDeltaRad, bool inputActive);
+    void ResetLookAround();
+    bool HasLookOffset() const;
+    glm::quat GetLookOffsetQuat() const;
 
     // Evaluates the closed Catmull-Rom + Slerp camera pose at segment index + local t in [0,1].
     glm::mat4 EvaluatePose(int segIdx, float t) const;
@@ -76,4 +84,10 @@ private:
     float estimatedBeatPeriodSec = 0.50f; // default 120 BPM
     float beatSurgeEnv = 0.0f;            // punchy velocity boost on each detected beat
     float smoothVelMul = 1.0f;
+
+    // Temporary look-around offset during tour playback (auto-returns smoothly to 0 when idle)
+    float lookYawRad = 0.0f;
+    float lookPitchRad = 0.0f;
+    float lookRollRad = 0.0f;
+    float lookIdleSec = 0.0f;
 };

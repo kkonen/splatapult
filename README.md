@@ -111,8 +111,11 @@ splatapult [OPTIONS] FILE.ply
   -d, --debug       Enable verbose debug logging (shows audio/camera init & mode switches)
   --nosh            Skip full spherical harmonics (higher FPS & lower VRAM on large .ply files / iGPUs)
   --max-splats=N    Prune loaded cloud to N highest-priority splats (great for Intel NUCs / iGPUs)
+  --no-fps          Start with the FPS counter hidden (toggle anytime with F1)
   --audio-device=NAME  Prefer a specific PulseAudio capture device (e.g. DUO-CAPTURE)
   --audio-channel=CH   Audio input channel: 1 (Input 1/Left, default), 2 (Input 2/Right), or mix
+  --noise-gate=VAL     Raw RMS mic noise threshold for 5s transient window (default 0.0003, 0 = off)
+  --high-pass=HZ       Input high-pass filter cutoff in Hz to remove sub-bass rumble (default 45, 0 = off)
   -f, --fullscreen  Launch fullscreen
   --fp16 / --fp32   16-bit or 32-bit floating-point framebuffer
   -v, --openxr      Launch in VR mode using OpenXR runtime
@@ -205,13 +208,14 @@ If no Xtion Pro is attached, Splatapult logs a single warning and runs cleanly i
 | `[` / `]` | Decrease / increase base modulation sensitivity (`±0.20` / `±0.25`; hold `Shift` for `±0.05`) |
 | `\` | Cycle audio input: `RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]` |
 | `'` | Cycle audio input channel: `In1(L)` (Input 1 / Left, default) → `In2(R)` → `Mix(L+R)` |
+| `PageUp` / `PageDown` | Raise / lower microphone noise threshold for 5s transient window & rhythm detection (`Shift` = fine step; live `Gate` vs `Raw` shown in `F2`) |
 
 ### Rhythm-Driven Camera Viewpoint Tour
 | Hotkey | Action |
 |---|---|
 | `7` | Record current camera viewpoint (shows golden spline path preview while paused) |
 | `8` / `Shift+8` | Undo last recorded viewpoint / Clear all viewpoints |
-| `9` | Play / Pause rhythm-driven camera tour (velocity surges on detected beats & floats between kicks) |
+| `9` | Play / Pause rhythm-driven camera tour (mouse drag / arrow keys / `Q`/`E` look around freely and slowly return to the tour view when idle) |
 | `,` / `.` | Decrease / Increase camera tour base speed |
 | `;` / `Shift+;` | Save / Reload camera tour (`<scene>_tour.json`, auto-loaded on startup) |
 

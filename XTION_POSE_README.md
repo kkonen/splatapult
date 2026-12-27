@@ -108,6 +108,7 @@ All keys avoid conflicts with existing Splatapult controls (`wasd`, arrow keys, 
 | `[` / `]` | Decrease / increase audio modulation sensitivity `uAudioIntensity` (`±0.20`/`±0.25`; hold `Shift` for `±0.05`) |
 | `\` | Cycle audio capture device (Roland DUO-CAPTURE / `RDP Source [Mic]` → `Demo Beat (120 BPM)` → `Monitor of RDP Sink [Loopback]`) |
 | `'` | Cycle audio input channel: `In1(L)` (Input 1 / Left, default) → `In2(R)` → `Mix(L+R)` |
+| `PageUp` / `PageDown` | Raise / lower raw RMS microphone noise threshold for 5s transient window & rhythm detection (`Shift` = fine step) |
 | `7` / `8` / `9` | Camera tour: Record viewpoint (`7`), Undo / `Shift+8` Clear (`8`), Play/Pause rhythm-driven tour (`9`) |
 | `,` / `.` / `;` | Camera tour: Base speed down/up (`,` / `.`), Save / `Shift+;` Reload `<scene>_tour.json` (`;`) |
 

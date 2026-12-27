@@ -216,8 +216,34 @@ AudioAnalyzer::~AudioAnalyzer()
 
 void AudioAnalyzer::ResetDspState()
 {
-    lowFilter.ConfigureLowPass(static_cast<float>(SAMPLE_RATE), 220.0f, 0.7071f);
-    midFilter.ConfigureBandPass(static_cast<float>(SAMPLE_RATE), 900.0f, 0.65f);
+    float hpHz = 45.0f;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        hpHz = config.highPassHz;
+    }
+    configuredHighPassHz = hpHz;
+    if (hpHz > 1.0f)
+    {
+        // 4th-order (24 dB/oct) Linkwitz-Riley input high-pass to cleanly strip DC & sub-rumble
+        inputHighPass1.ConfigureHighPass(static_cast<float>(SAMPLE_RATE), hpHz, 0.7071f);
+        inputHighPass2.ConfigureHighPass(static_cast<float>(SAMPLE_RATE), hpHz, 0.7071f);
+    }
+    else
+    {
+        inputHighPass1.Reset();
+        inputHighPass2.Reset();
+    }
+
+    // 4th-order (24 dB/oct) Low-pass for Bass (<= 220 Hz)
+    lowFilter1.ConfigureLowPass(static_cast<float>(SAMPLE_RATE), 220.0f, 0.7071f);
+    lowFilter2.ConfigureLowPass(static_cast<float>(SAMPLE_RATE), 220.0f, 0.7071f);
+
+    // Steep Band-pass for Mid (220 Hz .. 1800 Hz, 24 dB/oct high cut so hi-hats/hiss never leak into transients)
+    midHighPass.ConfigureHighPass(static_cast<float>(SAMPLE_RATE), 220.0f, 0.7071f);
+    midLowPass1.ConfigureLowPass(static_cast<float>(SAMPLE_RATE), 1800.0f, 0.7071f);
+    midLowPass2.ConfigureLowPass(static_cast<float>(SAMPLE_RATE), 1800.0f, 0.7071f);
+
+    // High band (>= 2600 Hz)
     highFilter.ConfigureHighPass(static_cast<float>(SAMPLE_RATE), 2600.0f, 0.7071f);
 
     accTotalSq = 0.0;
@@ -630,6 +656,22 @@ void AudioAnalyzer::ProcessSamples(const float* samples, size_t count)
         cfg = config;
     }
 
+    if (std::fabs(cfg.highPassHz - configuredHighPassHz) > 0.5f)
+    {
+        configuredHighPassHz = cfg.highPassHz;
+        if (configuredHighPassHz > 1.0f)
+        {
+            inputHighPass1.ConfigureHighPass(static_cast<float>(SAMPLE_RATE), configuredHighPassHz, 0.7071f);
+            inputHighPass2.ConfigureHighPass(static_cast<float>(SAMPLE_RATE), configuredHighPassHz, 0.7071f);
+        }
+        else
+        {
+            inputHighPass1.Reset();
+            inputHighPass2.Reset();
+        }
+    }
+
+    const bool useInputHpf = (configuredHighPassHz > 1.0f);
     const float hopDt = static_cast<float>(ANALYSIS_HOP) / static_cast<float>(SAMPLE_RATE);
     const float attackAlpha = TimeConstAlpha(hopDt, cfg.attackMs);
     const float releaseAlpha = TimeConstAlpha(hopDt, cfg.releaseMs);
@@ -638,9 +680,13 @@ void AudioAnalyzer::ProcessSamples(const float* samples, size_t count)
 
     for (size_t i = 0; i < count; ++i)
     {
-        const float x = std::clamp(samples[i], -1.0f, 1.0f);
-        const float lp = lowFilter.Process(x);
-        const float mp = midFilter.Process(x);
+        float x = std::clamp(samples[i], -1.0f, 1.0f);
+        if (useInputHpf)
+        {
+            x = inputHighPass2.Process(inputHighPass1.Process(x));
+        }
+        const float lp = lowFilter2.Process(lowFilter1.Process(x));
+        const float mp = midLowPass2.Process(midLowPass1.Process(midHighPass.Process(x)));
         const float hp = highFilter.Process(x);
 
         accTotalSq += static_cast<double>(x * x);
@@ -663,8 +709,11 @@ void AudioAnalyzer::ProcessSamples(const float* samples, size_t count)
             accHighSq = 0.0;
             accCount = 0;
 
-            // Gate quiet background noise floor
-            if (rms < cfg.noiseFloor)
+            const float unamplifiedRms = rms;
+            const bool isAboveGate = (unamplifiedRms >= cfg.noiseFloor);
+
+            // Gate quiet background noise floor before AGC / 5-second window transient detection
+            if (!isAboveGate)
             {
                 rms = 0.0f;
                 lowRms = 0.0f;
@@ -674,26 +723,32 @@ void AudioAnalyzer::ProcessSamples(const float* samples, size_t count)
 
             // Adaptive peak follower for consistent dynamic range across quiet/loud sources
             // (WSLg RDPSource can deliver RMS around 0.0002-0.005 at normal room volume)
-            if (rms > peakFollower)
+            if (isAboveGate)
             {
-                peakFollower += (rms - peakFollower) * 0.25f;
+                if (rms > peakFollower)
+                {
+                    peakFollower += (rms - peakFollower) * 0.25f;
+                }
+                else
+                {
+                    peakFollower += (std::max(rms, std::max(0.0004f, cfg.noiseFloor * 1.5f)) - peakFollower) * peakReleaseAlpha;
+                }
             }
-            else
-            {
-                peakFollower += (std::max(rms, 0.0004f) - peakFollower) * peakReleaseAlpha;
-            }
-            const float normScale = 1.0f / std::max(peakFollower, 0.0004f);
+            const float normScale = 1.0f / std::max(peakFollower, std::max(0.0004f, cfg.noiseFloor * 1.5f));
 
-            // Fast-vs-slow RMS delta + positive multi-band spectral energy flux
-            const float rmsDelta = std::max(0.0f, rms - slowRmsEnv * 1.08f);
+            // Bass + Mid ONLY transient detection (ignores high-frequency hiss, cymbals, and hi-hats)
+            const float bassMidRms = std::sqrt(lowRms * lowRms + midRms * midRms);
+            const float bassMidShare = bassMidRms / std::max(bassMidRms + highRms, 1e-6f);
+            // Reject onset triggers dominated by high-frequency energy (e.g. hi-hat/cymbal step-click leakage)
+            const float bassMidWeight = std::clamp((bassMidShare - 0.18f) / 0.27f, 0.0f, 1.0f);
+            const float bassMidDelta = std::max(0.0f, bassMidRms - slowRmsEnv * 1.08f);
             const float lowFlux = std::max(0.0f, lowRms - prevLowRms);
             const float midFlux = std::max(0.0f, midRms - prevMidRms);
-            const float highFlux = std::max(0.0f, highRms - prevHighRms);
             const float rawTransientLin =
-                (rmsDelta * 1.4f + lowFlux * 1.8f + midFlux * 1.1f + highFlux * 1.3f) * normScale * cfg.transientGain;
+                (bassMidDelta * 1.5f + lowFlux * 2.0f + midFlux * 1.2f) * normScale * cfg.transientGain * bassMidWeight;
             const float rawTransient = std::clamp(std::pow(std::max(0.0f, rawTransientLin), 0.80f), 0.0f, 2.5f);
 
-            slowRmsEnv += (rms - slowRmsEnv) * slowAlpha;
+            slowRmsEnv += (bassMidRms - slowRmsEnv) * slowAlpha;
             prevLowRms = lowRms;
             prevMidRms = midRms;
             prevHighRms = highRms;
@@ -722,6 +777,8 @@ void AudioAnalyzer::ProcessSamples(const float* samples, size_t count)
                 latestMetrics.mid = smoothMid;
                 latestMetrics.high = smoothHigh;
                 latestMetrics.rms = smoothRms;
+                latestMetrics.rawRms = unamplifiedRms;
+                latestMetrics.aboveGate = isAboveGate;
                 latestMetrics.isCapturing = true;
             }
         }
@@ -898,6 +955,30 @@ AudioAnalyzerConfig AudioAnalyzer::GetConfig() const
     return config;
 }
 
+void AudioAnalyzer::SetNoiseGate(float rawRmsThreshold)
+{
+    std::lock_guard<std::mutex> lock(stateMutex);
+    config.noiseFloor = std::clamp(rawRmsThreshold, 0.0f, 0.5f);
+}
+
+float AudioAnalyzer::GetNoiseGate() const
+{
+    std::lock_guard<std::mutex> lock(stateMutex);
+    return config.noiseFloor;
+}
+
+void AudioAnalyzer::SetHighPassHz(float cutoffHz)
+{
+    std::lock_guard<std::mutex> lock(stateMutex);
+    config.highPassHz = std::clamp(cutoffHz, 0.0f, 500.0f);
+}
+
+float AudioAnalyzer::GetHighPassHz() const
+{
+    std::lock_guard<std::mutex> lock(stateMutex);
+    return config.highPassHz;
+}
+
 AudioMetrics AudioAnalyzer::GetMetrics() const
 {
     if (demoBeatEnabled.load(std::memory_order_acquire))
@@ -915,8 +996,11 @@ AudioMetrics AudioAnalyzer::GetMetrics() const
         m.low = static_cast<float>(std::exp(-beatPhase * 6.5));
         m.mid = static_cast<float>(std::exp(-std::fmod(barPhase + 0.5, 1.0) * 8.0));
         m.high = static_cast<float>(0.85 * std::exp(-halfBeatPhase * 12.0));
-        m.transient = static_cast<float>(std::min(1.5, m.low * 1.1 + m.mid * 0.6 + m.high * 0.5));
+        // Bass + Mid only transient response
+        m.transient = static_cast<float>(std::min(1.5, m.low * 1.15 + m.mid * 0.70));
         m.rms = static_cast<float>(0.35 + 0.55 * m.low);
+        m.rawRms = 0.25f * m.rms;
+        m.aboveGate = true;
         m.isCapturing = true;
         return m;
     }

@@ -28,7 +28,9 @@ struct AudioMetrics
     float low = 0.0f;        // Bass band (~20-250 Hz)
     float mid = 0.0f;        // Mid band (~250-2500 Hz)
     float high = 0.0f;       // High band (~2500+ Hz)
-    float rms = 0.0f;        // Overall RMS level
+    float rms = 0.0f;        // Adaptive normalized RMS level
+    float rawRms = 0.0f;     // Unamplified raw input RMS (0..1) for noise-gate comparison
+    bool aboveGate = false;  // True when rawRms >= noiseFloor (or Demo Beat active)
     bool isCapturing = false;
 };
 
@@ -37,8 +39,9 @@ struct AudioAnalyzerConfig
     float attackMs = 6.0f;       // Fast rise time on hits (ms)
     float releaseMs = 180.0f;    // Smooth release/decay time (ms)
     float slowEnvMs = 280.0f;    // Slow baseline follower for onset detection (ms)
-    float noiseFloor = 0.00003f; // Low floor for WSLg RDPSource quiet mic gain
-    float transientGain = 7.0f;  // Sensitivity multiplier for transient onset strength
+    float noiseFloor = 0.0003f;  // Raw RMS noise gate threshold (adjustable via PgUp/PgDn)
+    float highPassHz = 45.0f;    // Input high-pass cutoff (Hz) to strip DC/rumble (0 = disabled)
+    float transientGain = 7.0f;  // Sensitivity multiplier for bass/mid transient onset strength
     float bandGain = 6.0f;       // Scaling for low/mid/high band envelopes
 };
 
@@ -75,6 +78,10 @@ public:
 
     void SetConfig(const AudioAnalyzerConfig& cfg);
     AudioAnalyzerConfig GetConfig() const;
+    void SetNoiseGate(float rawRmsThreshold);
+    float GetNoiseGate() const;
+    void SetHighPassHz(float cutoffHz);
+    float GetHighPassHz() const;
 
     // Non-blocking, thread-safe snapshot of the latest audio metrics.
     AudioMetrics GetMetrics() const;
@@ -109,8 +116,14 @@ private:
     static constexpr size_t ANALYSIS_HOP = 256; // ~5.8 ms per DSP update at 44.1 kHz
 
     // DSP state (accessed only from audio callback thread / under reset before stream start)
-    Biquad lowFilter;
-    Biquad midFilter;
+    Biquad inputHighPass1;
+    Biquad inputHighPass2;
+    float configuredHighPassHz = 45.0f;
+    Biquad lowFilter1;
+    Biquad lowFilter2;
+    Biquad midHighPass;
+    Biquad midLowPass1;
+    Biquad midLowPass2;
     Biquad highFilter;
 
     double accTotalSq = 0.0;

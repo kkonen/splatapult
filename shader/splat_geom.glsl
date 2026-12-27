@@ -12,24 +12,9 @@ layout(triangle_strip, max_vertices = 4) out;
 
 in vec4 geom_color[];  // radiance of splat
 in vec4 geom_cov2[];  // 2D screen space covariance matrix of the gaussian
-in vec2 geom_p[];  // the 2D screen space center of the gaussian
 
 out vec4 frag_color;  // radiance of splat
-out vec4 frag_cov2inv;  // inverse of the 2D screen space covariance matrix of the guassian
-out vec2 frag_p;  // the 2D screen space center of the gaussian
-
-// used to invert the 2D screen space covariance matrix
-mat2 inverseMat2(mat2 m)
-{
-    float det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-    mat2 inv;
-    inv[0][0] =  m[1][1] / det;
-    inv[0][1] = -m[0][1] / det;
-    inv[1][0] = -m[1][0] / det;
-    inv[1][1] =  m[0][0] / det;
-
-    return inv;
-}
+out vec2 frag_uv;  // local gaussian-space coordinates in [-k, +k]^2
 
 void main()
 {
@@ -74,14 +59,13 @@ void main()
         return;
     }
 
-    // Cap extreme expanded quad sizes to prevent massive full-screen fragment overdraw
+    // Cap extreme expanded quad sizes to prevent massive full-screen fragment overdraw,
+    // preserving aspect ratio; local frag_uv guarantees the Gaussian always fades to 0
+    // inside the quad and never clips into hard squares.
     float maxRadius = 0.14f * max(WIDTH, HEIGHT);
-    r1 = min(r1, maxRadius);
-    r2 = min(r2, maxRadius);
-
-    // we pass the inverse of the 2d covariance matrix to the pixel shader, to avoid doing a matrix inverse per pixel.
-    mat2 cov2Dinv = inverseMat2(cov2D);
-    vec4 cov2Dinv4 = vec4(cov2Dinv[0], cov2Dinv[1]); // cram it into a vec4
+    float clampScale = min(1.0f, maxRadius / max(r1, 0.0001f));
+    r1 *= clampScale;
+    r2 = max(r2 * clampScale, min(r1, 0.75f));
 
     float theta;
     if (b == 0.0f)
@@ -99,8 +83,14 @@ void main()
     vec2 offsets[4];
     offsets[0] = majAxis + minAxis;
     offsets[1] = -majAxis + minAxis;
-    offsets[3] = -majAxis - minAxis;
     offsets[2] = majAxis - minAxis;
+    offsets[3] = -majAxis - minAxis;
+
+    vec2 uvs[4];
+    uvs[0] = vec2( k,  k);
+    uvs[1] = vec2(-k,  k);
+    uvs[2] = vec2( k, -k);
+    uvs[3] = vec2(-k, -k);
 
     vec2 offset;
     float w = gl_in[0].gl_Position.w;
@@ -113,8 +103,7 @@ void main()
 
         gl_Position = gl_in[0].gl_Position + vec4(offset.x, offset.y, 0.0, 0.0);
         frag_color = geom_color[0];
-        frag_cov2inv = cov2Dinv4;
-        frag_p = geom_p[0];
+        frag_uv = uvs[i];
 
         EmitVertex();
     }
